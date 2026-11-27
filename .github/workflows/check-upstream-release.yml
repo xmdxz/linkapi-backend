@@ -1,8 +1,6 @@
 name: Check official Sub2API releases
 
 on:
-  schedule:
-    - cron: '29 2 * * *'
   workflow_dispatch:
 
 permissions:

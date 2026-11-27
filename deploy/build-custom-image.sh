@@ -24,7 +24,12 @@ if [[ ${LINKAPI_DOCKER_SUDO:-0} == 1 ]]; then
   docker_cli=(sudo -n docker)
 fi
 
-"${docker_cli[@]}" buildx build --load \
+platform=()
+if [[ -n ${DOCKER_DEFAULT_PLATFORM:-} ]]; then
+  platform=(--platform "$DOCKER_DEFAULT_PLATFORM")
+fi
+
+"${docker_cli[@]}" buildx build --load --provenance=false "${platform[@]}" \
   --tag "$image" \
   --build-arg "VERSION=$version" \
   --build-arg "COMMIT=$commit" \

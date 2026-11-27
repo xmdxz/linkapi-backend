@@ -18,7 +18,7 @@ docker run --rm --entrypoint /app/sub2api \
 
 测试运行时指定新的 Compose 项目名、容器名、端口和数据库目录。复制一份部署配置到独立目录，核对 Compose 中固定的 `container_name`、持久卷和端口，避免与在用实例重名。首次启动测试镜像时，Compose 可直接引用上面的本地标签。
 
-GitHub Actions 的 **Custom Docker image** 也可手动打包，默认使用 ARM64 且只构建并验证版本。显式开启 `publish_candidate` 才会推送经过该验证的镜像到 GHCR，同时输出带 digest 的 `release.candidate.json`。候选清单仍需通过实际部署验收，才能作为某套环境的更新清单。
+GitHub Actions 的 **Custom Docker image** 自动构建 ARM64 候选镜像。工作流跑更新与网关回归、隔离容器启动和 NewAPI Seedance 模拟验收，通过后推送至 GHCR，并在运行产物中输出带 digest 的 `release.candidate.json`。候选清单需经目标环境验收，再登记到该环境的更新代理。手动打包可选择架构和版本，选择 `publish_candidate` 才会推送手动构建。
 
 ## 安装宿主机更新代理
 
@@ -40,13 +40,13 @@ GitHub Actions 的 **Custom Docker image** 也可手动打包，默认使用 ARM
 
 ## 跟进官方正式版
 
-**Check official Sub2API releases** 每天检查官方正式发布，并在临时检出中预演合并。它也可手动触发，结果在 GitHub Actions 摘要和报告产物中。发现新标签后，以该标签合入二开提交，迁移和回归验证通过后再构建组合镜像。官方基线和二开构建号共同组成版本号，例如 `0.2.25-custom.3`。同一基线的新二开版和跨官方基线的二开版均由同一个清单和按钮提供。
+**Custom Docker image** 每天检查官方正式发布，在 GitHub runner 的临时检出中预演将标签合入 `custom`。有冲突时保留预检报告并停止打包。预检通过且基线更新时自动构建组合镜像，并附带包含临时合并提交的 `candidate-source.bundle`。恢复该提交需要本地先有报告对应的 `custom` 提交和官方标签。**Check official Sub2API releases** 可单独手动运行预检。前端可用版本仍由每个环境的发布清单决定。
 
 若要在管理端显示官方跟版进度，在宿主机安装 [检查脚本](../deploy/check-upstream-release.py)、[服务](../deploy/linkapi-upstream-check.service) 和 [定时器](../deploy/linkapi-upstream-check.timer)。服务的运行账号需能读取后端检出及获取私有仓库的 `origin/custom`。在环境文件中设置 `LINKAPI_SOURCE_REPO`，并将更新代理的 `upstream_check_path` 指向生成的报告。脚本只在临时目录中获取发布标签和预演合并。
 
 管理端版本入口用黄色标记已可安装的镜像，用红色标记更新的官方版本存在合并冲突。展开面板可看到冲突版本。如果已有同一官方基线或更新基线的验收镜像，面板提供该镜像。仍可安装以前验收通过的二开更新。网络或检查失败不判为冲突，报告超过 48 小时会停止展示。
 
-仅二开代码有变更时，提交并推送到 `custom`，沿用当前官方基线并递增二开序号，例如从 `0.2.25-custom.3` 到 `0.2.25-custom.4`。推送会触发现有 CI 检查。镜像由 **Custom Docker image** 手动打包，或在部署机上运行同一个打包脚本。验收后把该镜像的 digest 登记到目标环境的清单，页面才会提示可更新。
+仅二开代码有变更时，推送 `custom` 即触发候选构建。工作流使用该提交已包含的最新官方正式标签作为基线，按同一工作流的运行编号和重试次数分配 `custom.N`。自动编号从十万以上开始，避开之前的手动编号。手动发布仍需选用大于当前运行版本的版本号。验收后把镜像 digest 登记到目标环境的清单，页面才会提示可更新。
 
 ## 提供可更新版本
 
