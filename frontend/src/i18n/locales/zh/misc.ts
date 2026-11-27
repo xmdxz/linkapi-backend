@@ -36,6 +36,7 @@ export default {
     updateComplete: '更新完成',
     updateFailed: '更新失败',
     imageBuild: '镜像构建 · {version}',
+    custom4Banner: '更新验收成功：当前运行 0.2.25-custom.4',
     compose: {
       queued: '已安排更新至 {version}',
       pulling: '正在拉取 {version} 的镜像',

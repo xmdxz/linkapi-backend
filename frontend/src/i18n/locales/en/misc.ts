@@ -36,6 +36,7 @@ export default {
     updateComplete: 'Update Complete',
     updateFailed: 'Update Failed',
     imageBuild: 'Image build · {version}',
+    custom4Banner: 'Update verified: running 0.2.25-custom.4',
     compose: {
       queued: 'Update to {version} queued',
       pulling: 'Pulling the image for {version}',

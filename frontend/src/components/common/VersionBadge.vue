@@ -671,6 +671,7 @@ import {
   type ComposeUpdateOperation
 } from '@/api/admin/system'
 import { useClipboard } from '@/composables/useClipboard'
+import { reloadOnRunningVersion } from '@/utils/reloadOnRunningVersion'
 import Icon from '@/components/icons/Icon.vue'
 
 const GITHUB_REPO = 'Wei-Shaw/sub2api'
@@ -853,12 +854,20 @@ function followComposeUpdate(operation: ComposeUpdateOperation, startError?: str
     try {
       const status = await getComposeUpdateStatus(operation.id, controller.signal)
       if (controller.signal.aborted) return
-      composeOperation.value = status
-      if (!operationActive(status)) {
+      if (status.phase === 'succeeded') {
+        if (await reloadOnRunningVersion(status.version, controller.signal)) {
+          stopComposePolling()
+          return
+        }
+        if (controller.signal.aborted) return
+      } else if (!operationActive(status)) {
+        composeOperation.value = status
         stopComposePolling()
         appStore.clearVersionCache()
         await appStore.fetchVersion(true)
         return
+      } else {
+        composeOperation.value = status
       }
     } catch (error: unknown) {
       if (controller.signal.aborted) return

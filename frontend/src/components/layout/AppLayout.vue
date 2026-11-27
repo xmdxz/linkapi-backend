@@ -16,6 +16,12 @@
 
       <!-- Main Content -->
       <main class="p-4 md:p-6 lg:p-8">
+        <p
+          v-if="isAdmin && appStore.siteVersion === '0.2.25-custom.4'"
+          class="mb-5 border-l-4 border-amber-500 bg-amber-100 px-4 py-3 text-base font-bold text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+        >
+          {{ t('version.custom4Banner') }}
+        </p>
         <slot />
       </main>
     </div>
@@ -25,6 +31,7 @@
 <script setup lang="ts">
 import '@/styles/onboarding.css'
 import { computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
@@ -34,6 +41,7 @@ import AppHeader from './AppHeader.vue'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const { t } = useI18n()
 const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
 const isAdmin = computed(() => authStore.user?.role === 'admin')
 
