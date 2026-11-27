@@ -1,0 +1,33 @@
+name: Check official Sub2API releases
+
+on:
+  schedule:
+    - cron: '29 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the latest official release with the checked-out branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="$(gh api repos/Wei-Shaw/sub2api/releases/latest --jq .tag_name)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags https://github.com/Wei-Shaw/sub2api.git "refs/tags/$tag"
+          official="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if git merge-base --is-ancestor "$official" HEAD; then
+            printf 'Official release `%s` is included in this branch.\n' "$tag" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Official release `%s` (`%s`) is available for integration.\n\n' "$tag" "$official" >> "$GITHUB_STEP_SUMMARY"
+            printf 'Merge the official tag into a release branch, run the upgrade checks, and package that branch with **Custom Docker image**.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -107,6 +107,7 @@ func provideCleanup(
 	geminiCachedContent *service.GeminiCachedContentService,
 	batchImageCleanup *service.BatchImageCleanupService,
 	batchImageWorker *service.BatchImageWorkerRuntime,
+	seedance *service.SeedanceService,
 	pricing *service.PricingService,
 	emailQueue *service.EmailQueueService,
 	billingCache *service.BillingCacheService,
@@ -270,6 +271,10 @@ func provideCleanup(
 				if batchImageCleanup != nil {
 					batchImageCleanup.Stop()
 				}
+				return nil
+			}},
+			{"SeedanceService", func() error {
+				seedance.Stop()
 				return nil
 			}},
 			{"BatchImageWorkerRuntime", func() error {

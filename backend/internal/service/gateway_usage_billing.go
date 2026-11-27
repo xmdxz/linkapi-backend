@@ -429,6 +429,14 @@ func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, de
 
 	deps.deferredService.ScheduleLastUsedUpdate(p.Account.ID)
 
+	recordUserPlatformQuotaUsage(ctx, p, deps)
+
+	if deps.balanceNotifyService != nil {
+		deps.balanceNotifyService.submitUsageNotifications(p, deps, result)
+	}
+}
+
+func recordUserPlatformQuotaUsage(ctx context.Context, p *postUsageBillingParams, deps *billingDeps) {
 	// Redis is updated before returning so subsequent preflight checks observe the
 	// charge. Without the batch flusher, persist inline with the usage task (in a
 	// worker or its synchronous overflow caller), without spawning detached work.
@@ -440,10 +448,6 @@ func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, de
 				persistPostUsagePlatformQuota(ctx, deps.userPlatformQuotaRepo, p.User.ID, p.Platform, p.Cost.ActualCost)
 			}
 		}
-	}
-
-	if deps.balanceNotifyService != nil {
-		deps.balanceNotifyService.submitUsageNotifications(p, deps, result)
 	}
 }
 

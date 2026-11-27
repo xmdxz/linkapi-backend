@@ -1,0 +1,177 @@
+package composeupdate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeDeployment struct {
+	previous  installedImage
+	pulled    int
+	switched  []string
+	pullErr   error
+	targetErr error
+}
+
+func (d *fakeDeployment) Running(context.Context) (installedImage, error) { return d.previous, nil }
+func (d *fakeDeployment) PinPrevious(context.Context, string) (string, error) {
+	return "linkapi-backend-rollback:previous", nil
+}
+func (d *fakeDeployment) Pull(context.Context, Release) (string, error) {
+	d.pulled++
+	return "sha256:" + strings.Repeat("c", 64), d.pullErr
+}
+func (d *fakeDeployment) Switch(_ context.Context, ref string, _ installedImage) error {
+	d.switched = append(d.switched, ref)
+	if len(d.switched) == 1 {
+		return d.targetErr
+	}
+	return nil
+}
+
+func testAgent(t *testing.T) (*Agent, *fakeDeployment, Release) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := HostConfig{
+		SocketPath: filepath.Join(dir, "updater.sock"), StateDir: dir,
+		ManifestPath: filepath.Join(dir, "release.json"), ImageRepository: "ghcr.io/example/linkapi-backend",
+		ProjectDir: dir, ProjectName: "linkapi-test", ComposeFiles: []string{filepath.Join(dir, "compose.yml")},
+		HealthPort: 8080,
+	}
+	docker := &fakeDeployment{previous: installedImage{ID: "sha256:" + strings.Repeat("a", 64), Version: "0.1.176-custom.1"}}
+	release := Release{
+		Version: "0.1.176-custom.2", Baseline: "v0.1.176", Commit: strings.Repeat("b", 40),
+		Image: cfg.ImageRepository + "@sha256:" + strings.Repeat("d", 64), PublishedAt: time.Now().UTC(),
+	}
+	agent, err := newAgent(cfg, docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicJSON(cfg.ManifestPath, release); err != nil {
+		t.Fatal(err)
+	}
+	return agent, docker, release
+}
+
+func request(t *testing.T, a *Agent, method, path string, data any, want int) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := httptest.NewRecorder()
+	a.Handler().ServeHTTP(res, httptest.NewRequest(method, path, bytes.NewReader(body)))
+	if res.Code != want {
+		t.Fatalf("%s %s returned %d, want %d (%s)", method, path, res.Code, want, res.Body)
+	}
+	return res
+}
+
+func TestAgentValidatesReviewedTargetAndResumes(t *testing.T) {
+	a, docker, release := testAgent(t)
+	res := request(t, a, http.MethodGet, "/check?version="+docker.previous.Version, nil, http.StatusOK)
+	var check Check
+	if err := json.Unmarshal(res.Body.Bytes(), &check); err != nil || check.Release == nil || check.Release.Target() != release.Target() {
+		t.Fatalf("invalid release response: %s", res.Body)
+	}
+
+	input := StartRequest{OperationID: "first", Current: docker.previous.Version, Target: release.Target()}
+	stale := input
+	stale.Target = strings.Repeat("0", 64)
+	request(t, a, http.MethodPost, "/update", stale, http.StatusConflict)
+	request(t, a, http.MethodPost, "/update", input, http.StatusAccepted)
+	duplicate := input
+	duplicate.Current = release.Version
+	request(t, a, http.MethodPost, "/update", duplicate, http.StatusAccepted)
+	concurrent := input
+	concurrent.OperationID = "other"
+	request(t, a, http.MethodPost, "/update", concurrent, http.StatusConflict)
+	if docker.pulled != 0 || len(docker.switched) != 0 {
+		t.Fatal("Docker should only run after the update is journaled")
+	}
+
+	restarted, err := newAgent(a.cfg, docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.runPending(context.Background())
+	request(t, restarted, http.MethodPost, "/update", duplicate, http.StatusAccepted)
+	res = request(t, restarted, http.MethodGet, "/operations/first", nil, http.StatusOK)
+	var op Operation
+	if err := json.Unmarshal(res.Body.Bytes(), &op); err != nil || op.Phase != "succeeded" || op.Version != release.Version {
+		t.Fatalf("invalid operation response: %s", res.Body)
+	}
+	if docker.pulled != 1 || len(docker.switched) != 1 || docker.switched[0] != release.Image {
+		t.Fatalf("unexpected deployment: pulls=%d switches=%v", docker.pulled, docker.switched)
+	}
+}
+
+func TestAgentOnlyRollsBackWithExplicitCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		compatible bool
+		pullErr    error
+		wantPhase  string
+		switches   int
+	}{
+		{name: "image failed verification", pullErr: errors.New("pull failed"), wantPhase: "failed"},
+		{name: "no rollback approval", wantPhase: "failed", switches: 1},
+		{name: "approved previous version", compatible: true, wantPhase: "rolled_back", switches: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, docker, release := testAgent(t)
+			docker.pullErr = tc.pullErr
+			docker.targetErr = errors.New("verify running version failed")
+			if tc.compatible {
+				release.RollbackFrom = docker.previous.Version
+				if err := writeAtomicJSON(a.cfg.ManifestPath, release); err != nil {
+					t.Fatal(err)
+				}
+			}
+			request(t, a, http.MethodPost, "/update",
+				StartRequest{OperationID: "first", Current: docker.previous.Version, Target: release.Target()}, http.StatusAccepted)
+			a.runPending(context.Background())
+			if a.state.Phase != tc.wantPhase || len(docker.switched) != tc.switches {
+				t.Fatalf("got phase %s with switches %v", a.state.Phase, docker.switched)
+			}
+		})
+	}
+}
+
+func TestAgentStopsWhenReleaseIsWithdrawn(t *testing.T) {
+	a, docker, release := testAgent(t)
+	request(t, a, http.MethodPost, "/update",
+		StartRequest{OperationID: "first", Current: docker.previous.Version, Target: release.Target()}, http.StatusAccepted)
+	release.Image = a.cfg.ImageRepository + "@sha256:" + strings.Repeat("e", 64)
+	if err := writeAtomicJSON(a.cfg.ManifestPath, release); err != nil {
+		t.Fatal(err)
+	}
+	a.runPending(context.Background())
+	if a.state.Phase != "failed" || docker.pulled != 0 || len(docker.switched) != 0 {
+		t.Fatalf("withdrawn release was used: %#v", a.state)
+	}
+}
+
+func TestManifestRequiresPinnedPrivateRelease(t *testing.T) {
+	a, _, release := testAgent(t)
+	invalid := release
+	invalid.Image = a.cfg.ImageRepository + ":latest"
+	if invalid.Validate(a.cfg.ImageRepository) == nil {
+		t.Fatal("accepted mutable image tag")
+	}
+	if release.Validate("ghcr.io/other/linkapi-backend") == nil {
+		t.Fatal("accepted an image outside the configured repository")
+	}
+	if !newerVersion("0.1.176-custom.10", "0.1.176-custom.2") ||
+		!newerVersion("0.1.177-custom.1", "0.1.176-custom.10") || newerVersion("0.1.176-custom.1", "0.1.177") {
+		t.Fatal("custom versions must sort by official baseline then numeric revision")
+	}
+}

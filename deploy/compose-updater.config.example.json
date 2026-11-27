@@ -1,0 +1,15 @@
+{
+  "socket_path": "/run/linkapi-updater/socket/updater.sock",
+  "socket_gid": 1000,
+  "state_dir": "/var/lib/linkapi-updater",
+  "manifest_path": "/etc/linkapi-updater/release.json",
+  "image_repository": "ghcr.io/xmdxz/linkapi-backend",
+  "project_dir": "/opt/sub2api",
+  "project_name": "sub2api",
+  "compose_files": [
+    "/opt/sub2api/docker-compose.local.yml",
+    "/opt/sub2api/compose-updater.override.yml"
+  ],
+  "env_file": "/opt/sub2api/.env",
+  "health_port": 8080
+}

@@ -205,6 +205,7 @@ func RegisterGatewayRoutes(
 	gateway.GET("/sub2api/billing", h.Gateway.KeyBillingInfo)
 	gateway.Use(groupModelAllowlist)
 	gateway.Use(rejectConflictingFields)
+	gateway.POST("/videos", h.OpenAIGateway.SeedanceVideoDispatch, compositeTarget, requireGroupAnthropic, videoGenerationHandler)
 	gateway.Use(compositeTarget)
 	gateway.Use(requireGroupAnthropic)
 	{
@@ -287,7 +288,6 @@ func RegisterGatewayRoutes(
 		gateway.DELETE("/images/batches/:id/outputs", h.BatchImage.DeleteOutputs)
 		// OpenAI-compatible clients may create through /videos; xAI receives the
 		// canonical /videos/generations route inside the Grok media forwarder.
-		gateway.POST("/videos", videoGenerationHandler)
 		gateway.POST("/videos/generations", videoGenerationHandler)
 		gateway.POST("/videos/edits", videoEditHandler)
 		gateway.POST("/videos/extensions", videoExtensionHandler)
@@ -297,8 +297,27 @@ func RegisterGatewayRoutes(
 		gateway.GET("/videos/generations/:request_id", videoStatusHandler)
 		gateway.GET("/videos/edits/:request_id", videoStatusHandler)
 		gateway.GET("/videos/extensions/:request_id", videoStatusHandler)
-		gateway.GET("/videos/:request_id", videoStatusHandler)
-		gateway.GET("/videos/:request_id/content", videoContentHandler)
+		gateway.GET("/videos/:request_id", func(c *gin.Context) {
+			if service.IsSeedanceTaskID(c.Param("request_id")) {
+				h.OpenAIGateway.SeedanceVideoStatus(c)
+				return
+			}
+			videoStatusHandler(c)
+		})
+		gateway.GET("/videos/:request_id/content", func(c *gin.Context) {
+			if service.IsSeedanceTaskID(c.Param("request_id")) {
+				h.OpenAIGateway.SeedanceVideoContent(c)
+				return
+			}
+			videoContentHandler(c)
+		})
+		gateway.HEAD("/videos/:request_id/content", func(c *gin.Context) {
+			if !service.IsSeedanceTaskID(c.Param("request_id")) {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			h.OpenAIGateway.SeedanceVideoContent(c)
+		})
 
 		// xAI Voice APIs (Grok platform only): HTTP TTS/STT + Realtime WS.
 		// Not part of the creation-center product surface — gateway relay only.

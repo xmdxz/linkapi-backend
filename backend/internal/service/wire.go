@@ -44,8 +44,10 @@ func ProvidePricingService(cfg *config.Config, remoteClient PricingRemoteClient)
 }
 
 // ProvideUpdateService creates UpdateService with BuildInfo
-func ProvideUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, buildInfo BuildInfo) *UpdateService {
-	return NewUpdateService(cache, githubClient, buildInfo.Version, buildInfo.BuildType)
+func ProvideUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, buildInfo BuildInfo, cfg *config.Config) *UpdateService {
+	updater := NewUpdateService(cache, githubClient, buildInfo.Version, buildInfo.BuildType)
+	updater.configureCustomUpdate(cfg.Update.ComposeSocket)
+	return updater
 }
 
 // ProvideEmailQueueService creates EmailQueueService with default worker count
@@ -99,6 +101,12 @@ func ProvideAuthService(
 // ProvideOAuthRefreshAPI creates OAuthRefreshAPI with the default lock TTL.
 func ProvideOAuthRefreshAPI(accountRepo AccountRepository, tokenCache GeminiTokenCache) *OAuthRefreshAPI {
 	return NewOAuthRefreshAPI(accountRepo, tokenCache)
+}
+
+func ProvideSeedanceService(cfg *config.Config, gateway *OpenAIGatewayService, keys *APIKeyService, store SeedanceTaskStore, billing SeedanceBillingRepository) *SeedanceService {
+	svc := NewSeedanceService(cfg, gateway, keys, store, billing)
+	svc.Start()
+	return svc
 }
 
 func ProvideBatchImageModelPricingResolver(resolver *ModelPricingResolver) *BatchImageModelPricingResolver {
@@ -886,6 +894,7 @@ var ProviderSet = wire.NewSet(
 	NewOpenAIGatewayService,
 	ProvideImageStorageSettingService,
 	ProvideImageTaskService,
+	ProvideSeedanceService,
 	ProvideBatchImageModelPricingResolver,
 	NewBatchImagePublicService,
 	NewBatchImageDownloadService,

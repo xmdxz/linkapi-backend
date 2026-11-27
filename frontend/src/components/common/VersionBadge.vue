@@ -89,7 +89,7 @@
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!hasUpdate"
+                    v-if="!hasUpdate && !updaterWarning && !composeBusy"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
@@ -107,10 +107,30 @@
                 </div>
                 <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
                   {{
-                    hasUpdate
+                    updaterWarning || (hasUpdate
                       ? t('version.latestVersion') + ': v' + latestVersion
-                      : t('version.upToDate')
+                      : t('version.upToDate'))
                   }}
+                </p>
+              </div>
+
+              <p
+                v-if="updateMode === 'compose'"
+                class="mb-3 text-center text-xs font-medium text-primary-600 dark:text-primary-400"
+              >
+                {{ t('version.imageBuild', { version: currentVersion }) }}
+              </p>
+
+              <div
+                v-if="composeOperation"
+                role="status"
+                class="mb-3 rounded-lg border border-gray-200 p-3 text-sm dark:border-dark-600"
+              >
+                <p class="font-medium">
+                  {{ t('version.compose.' + composeOperation.phase, { version: composeOperation.version }) }}
+                </p>
+                <p v-if="composeOperation.message && !composeBusy" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {{ composeOperation.message }}
                 </p>
               </div>
 
@@ -142,7 +162,7 @@
                 <!-- Retry button -->
                 <button
                   @click="handleUpdate"
-                  :disabled="updating"
+                  :disabled="updating || composeBusy"
                   class="flex w-full items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {{ t('version.retry') }}
@@ -320,7 +340,7 @@
                 <!-- Update button -->
                 <button
                   @click="handleUpdate"
-                  :disabled="updating"
+                  :disabled="updating || composeBusy"
                   class="flex w-full items-center justify-center gap-2 rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <svg v-if="updating" class="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -339,7 +359,7 @@
                     ></path>
                   </svg>
                   <Icon v-else name="download" size="sm" :stroke-width="2" />
-                  {{ updating ? t('version.updating') : t('version.updateNow') }}
+                  {{ updating || composeBusy ? t('version.updating') : t('version.updateNow') }}
                 </button>
 
                 <!-- View release link -->
@@ -375,7 +395,7 @@
                 </a>
 
                 <!-- Version rollback entry -->
-                <div class="border-t border-gray-100 pt-2 dark:border-dark-700">
+                <div v-if="!updateMode" class="border-t border-gray-100 pt-2 dark:border-dark-700">
                   <button
                     @click="toggleRollbackPanel"
                     class="group flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-gray-400 transition-colors hover:bg-gray-50 hover:text-gray-600 dark:text-dark-500 dark:hover:bg-dark-700/50 dark:hover:text-dark-300"
@@ -643,10 +663,12 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import {
   performUpdate,
+  getComposeUpdateStatus,
   restartService,
   getRollbackVersions,
   rollback as rollbackAPI,
-  type RollbackVersionInfo
+  type RollbackVersionInfo,
+  type ComposeUpdateOperation
 } from '@/api/admin/system'
 import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
@@ -676,6 +698,18 @@ const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
 const buildType = computed(() => appStore.buildType)
+const updateMode = computed(() => appStore.updateMode)
+const updaterWarning = computed(() => appStore.updateWarning)
+const composeOperation = ref<ComposeUpdateOperation>()
+
+function operationActive(operation?: ComposeUpdateOperation) {
+  return operation != null && ['queued', 'pulling', 'switching', 'rolling_back'].includes(operation.phase)
+}
+
+const composeBusy = computed(() => operationActive(composeOperation.value))
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let pollController: AbortController | undefined
+let disposed = false
 
 // Update process states (local to this component)
 const updating = ref(false)
@@ -729,10 +763,13 @@ const activeManualCommand = computed(() =>
 )
 
 // Only show update check for release builds (binary/docker deployment)
-const isReleaseBuild = computed(() => buildType.value === 'release')
+const isReleaseBuild = computed(() => updateMode.value === 'compose' || buildType.value === 'release')
 
 function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value
+  if (dropdownOpen.value && updateMode.value && !composeBusy.value) {
+    void refreshVersion()
+  }
 }
 
 function closeDropdown() {
@@ -740,7 +777,7 @@ function closeDropdown() {
 }
 
 async function refreshVersion(force = true) {
-  if (!isAdmin.value) return
+  if (!isAdmin.value || composeBusy.value) return
 
   // Reset update states when refreshing
   updateError.value = ''
@@ -748,29 +785,100 @@ async function refreshVersion(force = true) {
   needRestart.value = false
   resetRollbackState()
 
-  await appStore.fetchVersion(force)
+  const info = await appStore.fetchVersion(force)
+  if (info?.update_mode === 'compose' && info.update_operation) {
+    followComposeUpdate(info.update_operation)
+  }
 }
 
 async function handleUpdate() {
-  if (updating.value) return
+  if (updating.value || composeBusy.value) return
 
   updating.value = true
   updateError.value = ''
   updateSuccess.value = false
 
+  const target = appStore.updateTarget
+  const request = updateMode.value === 'compose' && target
+    ? {
+        target,
+        operation_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), n =>
+          n.toString(16).padStart(2, '0')
+        ).join('')
+      }
+    : undefined
   try {
-    const result = await performUpdate()
+    if (updateMode.value === 'compose' && !request) {
+      throw new Error(t('version.compose.refresh'))
+    }
+    const result = await performUpdate(request)
+    if (result.update_operation) {
+      followComposeUpdate(result.update_operation)
+      return
+    }
     successKind.value = 'update'
     updateSuccess.value = true
     needRestart.value = result.need_restart
     // Clear version cache to reflect update completed
     appStore.clearVersionCache()
   } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } }; message?: string }
-    updateError.value = err.response?.data?.message || err.message || t('version.updateFailed')
+    const err = error as { status?: number; response?: { data?: { message?: string } }; message?: string }
+    const message = err.response?.data?.message || err.message || t('version.updateFailed')
+    if (request && (!err.status || err.status >= 500)) {
+      followComposeUpdate({ id: request.operation_id, version: latestVersion.value, phase: 'queued' }, message)
+    } else {
+      updateError.value = message
+    }
   } finally {
     updating.value = false
   }
+}
+
+function stopComposePolling() {
+  clearTimeout(pollTimer)
+  pollController?.abort()
+  pollController = undefined
+}
+
+function followComposeUpdate(operation: ComposeUpdateOperation, startError?: string) {
+  if (disposed) return
+  stopComposePolling()
+  composeOperation.value = operation
+  if (!operationActive(operation)) return
+
+  const controller = new AbortController()
+  pollController = controller
+  const deadline = Date.now() + 24 * 60 * 1000
+  async function poll() {
+    try {
+      const status = await getComposeUpdateStatus(operation.id, controller.signal)
+      if (controller.signal.aborted) return
+      composeOperation.value = status
+      if (!operationActive(status)) {
+        stopComposePolling()
+        appStore.clearVersionCache()
+        await appStore.fetchVersion(true)
+        return
+      }
+    } catch (error: unknown) {
+      if (controller.signal.aborted) return
+      const { status, reason } = error as { status?: number; reason?: string }
+      if (status === 401 || status === 403 || (status === 404 && reason === 'UPDATE_NOT_FOUND')) {
+        stopComposePolling()
+        composeOperation.value = undefined
+        updateError.value = startError || t('version.compose.refresh')
+        return
+      }
+    }
+    if (Date.now() >= deadline) {
+      stopComposePolling()
+      composeOperation.value = undefined
+      updateError.value = t('version.compose.refresh')
+      return
+    }
+    pollTimer = setTimeout(poll, 2500)
+  }
+  pollTimer = setTimeout(poll, 1000)
 }
 
 function resetRollbackState() {
@@ -912,13 +1020,15 @@ function handleClickOutside(event: MouseEvent) {
 onMounted(() => {
   if (isAdmin.value) {
     // Use cached version if available, otherwise fetch
-    appStore.fetchVersion(false)
+    void refreshVersion(false)
   }
   document.addEventListener('click', handleClickOutside)
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   document.removeEventListener('click', handleClickOutside)
+  stopComposePolling()
 })
 </script>
 

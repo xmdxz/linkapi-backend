@@ -43,6 +43,10 @@ export const useAppStore = defineStore('app', () => {
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
   const releaseInfo = ref<ReleaseInfo | null>(null)
+  const updateMode = ref<VersionInfo['update_mode']>()
+  const updateTarget = ref<VersionInfo['update_target']>()
+  const updateOperation = ref<VersionInfo['update_operation']>()
+  const updateWarning = ref<VersionInfo['warning']>()
 
   // Auto-incrementing ID for toasts
   let toastIdCounter = 0
@@ -249,6 +253,10 @@ export const useAppStore = defineStore('app', () => {
         has_update: hasUpdate.value,
         build_type: buildType.value,
         release_info: releaseInfo.value || undefined,
+        update_mode: updateMode.value,
+        update_target: updateTarget.value,
+        update_operation: updateOperation.value,
+        warning: updateWarning.value,
         cached: true
       }
     }
@@ -266,6 +274,10 @@ export const useAppStore = defineStore('app', () => {
       hasUpdate.value = data.has_update
       buildType.value = data.build_type || 'source'
       releaseInfo.value = data.release_info || null
+      updateMode.value = data.update_mode
+      updateTarget.value = data.update_target
+      updateOperation.value = data.update_operation
+      updateWarning.value = data.warning
       versionLoaded.value = true
       return data
     } catch (error) {
@@ -462,6 +474,10 @@ export const useAppStore = defineStore('app', () => {
     latestVersion,
     hasUpdate,
     buildType,
+    updateMode,
+    updateTarget,
+    updateOperation,
+    updateWarning,
     releaseInfo,
 
     // Computed

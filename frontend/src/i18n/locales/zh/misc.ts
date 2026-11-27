@@ -35,6 +35,18 @@ export default {
     updating: '正在更新...',
     updateComplete: '更新完成',
     updateFailed: '更新失败',
+    imageBuild: '镜像构建 · {version}',
+    compose: {
+      queued: '已安排更新至 {version}',
+      pulling: '正在拉取 {version} 的镜像',
+      switching: '正在切换至 {version}，等待服务重连',
+      rolling_back: '正在恢复上一版容器',
+      succeeded: '{version} 已通过健康检查并运行',
+      failed: '更新至 {version} 失败',
+      rolled_back: '更新至 {version} 失败，上一版已恢复',
+      rollback_failed: '更新至 {version} 失败，回退也未通过检查',
+      refresh: '请刷新版本信息，确认宿主机更新状态。'
+    },
     restartRequired: '请重启服务以应用更新',
     restartNow: '立即重启',
     restarting: '正在重启...',

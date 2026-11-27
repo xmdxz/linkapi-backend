@@ -86,6 +86,9 @@ func RegisterAdminRoutes(
 
 		// 运维监控（Ops）
 		registerOpsRoutes(admin, h)
+		if h.OpenAIGateway != nil {
+			admin.POST("/seedance/videos/:request_id/reconcile", h.OpenAIGateway.ReconcileSeedanceVideo)
+		}
 
 		// 系统管理
 		registerSystemRoutes(admin, h)
@@ -680,6 +683,7 @@ func registerSystemRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		system.GET("/version", h.Admin.System.GetVersion)
 		system.GET("/check-updates", h.Admin.System.CheckUpdates)
+		system.GET("/update-status/:operation_id", h.Admin.System.UpdateStatus)
 		system.GET("/rollback-versions", h.Admin.System.GetRollbackVersions)
 		system.POST("/update", h.Admin.System.PerformUpdate)
 		system.POST("/rollback", h.Admin.System.Rollback)

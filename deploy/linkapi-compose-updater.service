@@ -1,0 +1,20 @@
+[Unit]
+Description=LinkAPI Compose image updater
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/linkapi-compose-updater -config /etc/linkapi-updater/config.json
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=linkapi-updater
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=linkapi-updater
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

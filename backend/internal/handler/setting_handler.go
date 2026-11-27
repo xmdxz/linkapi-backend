@@ -28,6 +28,13 @@ func NewSettingHandler(settingService *service.SettingService, version string) *
 	}
 }
 
+func (h *SettingHandler) Version() string {
+	if h == nil {
+		return ""
+	}
+	return h.version
+}
+
 // SetNotificationEmailService attaches the public notification email service without
 // changing the constructor signature used by existing tests.
 func (h *SettingHandler) SetNotificationEmailService(notificationEmailService *service.NotificationEmailService) {
