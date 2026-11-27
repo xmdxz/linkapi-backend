@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/composeupdate"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/sysutil"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -51,6 +52,13 @@ type systemUpdateService interface {
 	RollbackToVersion(ctx context.Context, version string) error
 }
 
+type composeSystemUpdateService interface {
+	UpdateMode() string
+	CurrentVersion() string
+	StartComposeUpdate(context.Context, composeupdate.StartRequest) (composeupdate.Operation, error)
+	ComposeUpdateStatus(context.Context, string) (composeupdate.Operation, error)
+}
+
 // NewSystemHandler creates a new SystemHandler
 func NewSystemHandler(updateSvc systemUpdateService, lockSvc *service.SystemOperationLockService) *SystemHandler {
 	return &SystemHandler{
@@ -62,6 +70,10 @@ func NewSystemHandler(updateSvc systemUpdateService, lockSvc *service.SystemOper
 // GetVersion returns the current version
 // GET /api/v1/admin/system/version
 func (h *SystemHandler) GetVersion(c *gin.Context) {
+	if updater, ok := h.updateSvc.(composeSystemUpdateService); ok {
+		response.Success(c, gin.H{"version": updater.CurrentVersion()})
+		return
+	}
 	info, _ := h.updateSvc.CheckUpdate(c.Request.Context(), false)
 	response.Success(c, gin.H{
 		"version": info.CurrentVersion,
@@ -71,6 +83,7 @@ func (h *SystemHandler) GetVersion(c *gin.Context) {
 // CheckUpdates checks for available updates
 // GET /api/v1/admin/system/check-updates
 func (h *SystemHandler) CheckUpdates(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	force := c.Query("force") == "true"
 	info, err := h.updateSvc.CheckUpdate(c.Request.Context(), force)
 	if err != nil {
@@ -83,6 +96,10 @@ func (h *SystemHandler) CheckUpdates(c *gin.Context) {
 // PerformUpdate downloads and applies the update
 // POST /api/v1/admin/system/update
 func (h *SystemHandler) PerformUpdate(c *gin.Context) {
+	if updater, ok := h.updateSvc.(composeSystemUpdateService); ok && updater.UpdateMode() != "" {
+		h.startComposeUpdate(c, updater)
+		return
+	}
 	operationID := buildSystemOperationID(c, "update")
 	payload := gin.H{"operation_id": operationID}
 	executeAdminIdempotentJSON(c, "admin.system.update", payload, service.DefaultSystemOperationIdempotencyTTL(), func(ctx context.Context) (any, error) {
@@ -128,6 +145,43 @@ func (h *SystemHandler) PerformUpdate(c *gin.Context) {
 	})
 }
 
+func (h *SystemHandler) startComposeUpdate(c *gin.Context, updater composeSystemUpdateService) {
+	if updater.UpdateMode() != "compose" {
+		response.ErrorFrom(c, service.ErrCustomUpdateOnly)
+		return
+	}
+	var req struct {
+		OperationID string `json:"operation_id"`
+		Target      string `json:"target"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	if err := composeupdate.DecodeJSON(c.Request.Body, &req); err != nil {
+		response.Error(c, http.StatusBadRequest, "Refresh the release information before starting an update.")
+		return
+	}
+	op, err := updater.StartComposeUpdate(c.Request.Context(), composeupdate.StartRequest{
+		OperationID: req.OperationID, Target: req.Target,
+	})
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Accepted(c, gin.H{"message": "Docker update accepted.", "need_restart": false, "update_operation": op})
+}
+
+func (h *SystemHandler) UpdateStatus(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	updater, ok := h.updateSvc.(composeSystemUpdateService)
+	if !ok || updater.UpdateMode() != "compose" {
+		response.ErrorFrom(c, service.ErrCustomUpdateOnly)
+		return
+	}
+	op, err := updater.ComposeUpdateStatus(c.Request.Context(), c.Param("operation_id"))
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, op)
+}
+
 // GetRollbackVersions lists versions available for rollback
 // GET /api/v1/admin/system/rollback-versions
 func (h *SystemHandler) GetRollbackVersions(c *gin.Context) {
@@ -147,6 +201,10 @@ func (h *SystemHandler) GetRollbackVersions(c *gin.Context) {
 // installs that specific release (must be one of the recent rollback versions).
 // POST /api/v1/admin/system/rollback
 func (h *SystemHandler) Rollback(c *gin.Context) {
+	if updater, ok := h.updateSvc.(composeSystemUpdateService); ok && updater.UpdateMode() != "" {
+		response.ErrorFrom(c, service.ErrCustomUpdateOnly)
+		return
+	}
 	var req struct {
 		Version string `json:"version"`
 	}
@@ -201,6 +259,10 @@ func (h *SystemHandler) Rollback(c *gin.Context) {
 // RestartService restarts the systemd service
 // POST /api/v1/admin/system/restart
 func (h *SystemHandler) RestartService(c *gin.Context) {
+	if updater, ok := h.updateSvc.(composeSystemUpdateService); ok && updater.UpdateMode() != "" {
+		response.ErrorFrom(c, service.ErrCustomUpdateOnly)
+		return
+	}
 	operationID := buildSystemOperationID(c, "restart")
 	payload := gin.H{"operation_id": operationID}
 	executeAdminIdempotentJSON(c, "admin.system.restart", payload, service.DefaultSystemOperationIdempotencyTTL(), func(ctx context.Context) (any, error) {

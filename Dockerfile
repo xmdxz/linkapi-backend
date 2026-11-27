@@ -108,9 +108,13 @@ FROM ${POSTGRES_IMAGE} AS pg-client
 FROM ${ALPINE_IMAGE}
 
 # Labels
+ARG VERSION
+ARG COMMIT=docker
+ARG UPSTREAM_VERSION
+ARG SOURCE_URL=https://github.com/Wei-Shaw/sub2api
 LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
 LABEL description="Sub2API - AI API Gateway Platform"
-LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
+LABEL org.opencontainers.image.source="${SOURCE_URL}" +      org.opencontainers.image.version="${VERSION}" +      org.opencontainers.image.revision="${COMMIT}" +      org.linkapi.upstream.version="${UPSTREAM_VERSION}"
 
 # Install runtime dependencies
 RUN apk add --no-cache \

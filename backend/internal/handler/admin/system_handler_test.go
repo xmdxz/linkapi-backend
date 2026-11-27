@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/composeupdate"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,51 @@ type systemHandlerUpdateServiceStub struct {
 	rollbackVersions      []service.RollbackVersion
 	rollbackVersionsErr   error
 	rollbackVersionsCall  int
+}
+
+type systemHandlerComposeUpdaterStub struct {
+	systemHandlerUpdateServiceStub
+	input composeupdate.StartRequest
+}
+
+func (*systemHandlerComposeUpdaterStub) UpdateMode() string     { return "compose" }
+func (*systemHandlerComposeUpdaterStub) CurrentVersion() string { return "0.1.176-custom.1" }
+
+func (s *systemHandlerComposeUpdaterStub) StartComposeUpdate(_ context.Context, req composeupdate.StartRequest) (composeupdate.Operation, error) {
+	s.input = req
+	return composeupdate.Operation{ID: req.OperationID, Version: "0.1.176-custom.2", Phase: "queued"}, nil
+}
+
+func (*systemHandlerComposeUpdaterStub) ComposeUpdateStatus(_ context.Context, id string) (composeupdate.Operation, error) {
+	return composeupdate.Operation{ID: id, Version: "0.1.176-custom.2", Phase: "succeeded"}, nil
+}
+
+func TestSystemHandlerComposeUpdateUsesReviewedTarget(t *testing.T) {
+	updater := &systemHandlerComposeUpdaterStub{}
+	handler := NewSystemHandler(updater, nil)
+	router := gin.New()
+	router.POST("/update", handler.PerformUpdate)
+	router.GET("/status/:operation_id", handler.UpdateStatus)
+
+	invalid := httptest.NewRecorder()
+	router.ServeHTTP(invalid, httptest.NewRequest(http.MethodPost, "/update", nil))
+	require.Equal(t, http.StatusBadRequest, invalid.Code)
+	require.Empty(t, updater.input.OperationID)
+
+	target := strings.Repeat("a", 64)
+	start := httptest.NewRecorder()
+	router.ServeHTTP(start, httptest.NewRequest(http.MethodPost, "/update",
+		strings.NewReader(`{"operation_id":"job","target":"`+target+`"}`)))
+	require.Equal(t, http.StatusAccepted, start.Code)
+	require.Equal(t, composeupdate.StartRequest{OperationID: "job", Target: target}, updater.input)
+	require.Contains(t, start.Body.String(), `"need_restart":false`)
+	require.Zero(t, updater.performCall)
+
+	status := httptest.NewRecorder()
+	router.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/status/job", nil))
+	require.Equal(t, http.StatusOK, status.Code)
+	require.Contains(t, status.Body.String(), `"phase":"succeeded"`)
+	require.Equal(t, "no-store", status.Header().Get("Cache-Control"))
 }
 
 func (s *systemHandlerUpdateServiceStub) CheckUpdate(_ context.Context, force bool) (*service.UpdateInfo, error) {

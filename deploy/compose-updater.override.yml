@@ -1,0 +1,12 @@
+# Add after the deployment's existing Compose files.
+services:
+  sub2api:
+    environment:
+      UPDATE_COMPOSE_SOCKET: /run/linkapi-updater/updater.sock
+    volumes:
+      - type: bind
+        source: ${LINKAPI_UPDATER_SOCKET_DIR:-/run/linkapi-updater/socket}
+        target: /run/linkapi-updater
+        read_only: true
+        bind:
+          create_host_path: false

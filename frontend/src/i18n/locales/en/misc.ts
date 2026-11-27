@@ -35,6 +35,17 @@ export default {
     updating: 'Updating...',
     updateComplete: 'Update Complete',
     updateFailed: 'Update Failed',
+    compose: {
+      queued: 'Update to {version} queued',
+      pulling: 'Pulling the image for {version}',
+      switching: 'Switching to {version} and waiting for the service',
+      rolling_back: 'Restoring the previous container',
+      succeeded: '{version} is healthy and running',
+      failed: 'Update to {version} failed',
+      rolled_back: 'Update to {version} failed. The previous version is running.',
+      rollback_failed: 'Update to {version} and rollback both failed verification',
+      refresh: 'Refresh version information to check the host updater status.'
+    },
     restartRequired: 'Please restart the service to apply the update',
     restartNow: 'Restart Now',
     restarting: 'Restarting...',

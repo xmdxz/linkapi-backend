@@ -19,6 +19,21 @@ export interface VersionInfo {
   cached: boolean
   warning?: string
   build_type: string // "source" for manual builds, "release" for CI builds
+  update_mode?: 'compose' | 'disabled'
+  update_target?: string
+  update_operation?: ComposeUpdateOperation
+}
+
+export interface ComposeUpdateOperation {
+  id: string
+  version: string
+  phase: 'queued' | 'pulling' | 'switching' | 'rolling_back' | 'succeeded' | 'failed' | 'rolled_back' | 'rollback_failed'
+  message?: string
+}
+
+export interface ComposeUpdateRequest {
+  operation_id: string
+  target: string
 }
 
 /**
@@ -43,6 +58,7 @@ export async function checkUpdates(force = false): Promise<VersionInfo> {
 export interface UpdateResult {
   message: string
   need_restart: boolean
+  update_operation?: ComposeUpdateOperation
 }
 
 export interface RollbackVersionInfo {
@@ -73,10 +89,18 @@ const UPDATE_REQUEST_TIMEOUT_MS = 15 * 60 * 1000
  * Perform system update
  * Downloads and applies the latest version
  */
-export async function performUpdate(): Promise<UpdateResult> {
-  const { data } = await apiClient.post<UpdateResult>('/admin/system/update', undefined, {
-    timeout: UPDATE_REQUEST_TIMEOUT_MS
+export async function performUpdate(request?: ComposeUpdateRequest): Promise<UpdateResult> {
+  const { data } = await apiClient.post<UpdateResult>('/admin/system/update', request, {
+    timeout: request ? 10000 : UPDATE_REQUEST_TIMEOUT_MS
   })
+  return data
+}
+
+export async function getComposeUpdateStatus(id: string, signal?: AbortSignal): Promise<ComposeUpdateOperation> {
+  const { data } = await apiClient.get<ComposeUpdateOperation>(
+    '/admin/system/update-status/' + encodeURIComponent(id),
+    { timeout: 7000, signal }
+  )
   return data
 }
 
