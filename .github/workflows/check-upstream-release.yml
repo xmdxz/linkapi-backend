@@ -16,18 +16,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Compare the latest official release with the checked-out branch
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check official release and simulate the merge
         shell: bash
         run: |
-          tag="$(gh api repos/Wei-Shaw/sub2api/releases/latest --jq .tag_name)"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          git fetch --no-tags https://github.com/Wei-Shaw/sub2api.git "refs/tags/$tag"
-          official="$(git rev-parse 'FETCH_HEAD^{commit}')"
-          if git merge-base --is-ancestor "$official" HEAD; then
-            printf 'Official release `%s` is included in this branch.\n' "$tag" >> "$GITHUB_STEP_SUMMARY"
-          else
-            printf 'Official release `%s` (`%s`) is available for integration.\n\n' "$tag" "$official" >> "$GITHUB_STEP_SUMMARY"
-            printf 'Merge the official tag into a release branch, run the upgrade checks, and package that branch with **Custom Docker image**.\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          python3 deploy/check-upstream-release.py --output official-release-check.json
+          tag="$(jq -r .version official-release-check.json)"
+          result="$(jq -r .result official-release-check.json)"
+          case "$result" in
+            included) printf 'Official release `%s` is included in this branch.\n' "$tag" ;;
+            clean) printf 'Official release `%s` merges cleanly. Validate and package a release branch.\n' "$tag" ;;
+            conflict) printf 'Official release `%s` conflicts with custom. Resolve the merge on a release branch before packaging.\n' "$tag" ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: official-release-check
+          path: official-release-check.json

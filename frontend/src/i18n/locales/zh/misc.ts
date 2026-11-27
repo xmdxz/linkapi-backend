@@ -37,6 +37,13 @@ export default {
     updateFailed: '更新失败',
     imageBuild: '镜像构建 · {version}',
     custom4Banner: '更新验收成功：当前运行 0.2.25-custom.4',
+    upstream: {
+      conflict: '官方 {version} 合并冲突',
+      resolve: '需要解决与本站二开的冲突并通过验收，才能提供这个版本。',
+      pending: '官方 {version} 等待验收',
+      verify: '组合镜像通过验收后，会在这里提供更新。',
+      noImage: '暂无可安装的二开镜像'
+    },
     compose: {
       queued: '已安排更新至 {version}',
       pulling: '正在拉取 {version} 的镜像',

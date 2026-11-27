@@ -37,6 +37,13 @@ export default {
     updateFailed: 'Update Failed',
     imageBuild: 'Image build · {version}',
     custom4Banner: 'Update verified: running 0.2.25-custom.4',
+    upstream: {
+      conflict: 'Merge conflict for upstream {version}',
+      resolve: 'Resolve the conflicts with the custom code and verify the result before offering this release.',
+      pending: 'Upstream {version} is awaiting verification',
+      verify: 'The combined image will appear here after verification.',
+      noImage: 'No installable custom image is available'
+    },
     compose: {
       queued: 'Update to {version} queued',
       pulling: 'Pulling the image for {version}',

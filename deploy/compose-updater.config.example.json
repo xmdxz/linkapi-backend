@@ -3,6 +3,7 @@
   "socket_gid": 1000,
   "state_dir": "/var/lib/linkapi-updater",
   "manifest_path": "/etc/linkapi-updater/release.json",
+  "upstream_check_path": "/var/lib/linkapi-release-check/official-release-check.json",
   "image_repository": "ghcr.io/xmdxz/linkapi-backend",
   "project_dir": "/opt/sub2api",
   "project_name": "sub2api",

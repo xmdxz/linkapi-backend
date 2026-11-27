@@ -22,6 +22,12 @@ export interface VersionInfo {
   update_mode?: 'compose' | 'disabled'
   update_target?: string
   update_operation?: ComposeUpdateOperation
+  upstream_check?: {
+    version: string
+    result: 'included' | 'clean' | 'conflict'
+    custom_commit: string
+    checked_at: string
+  }
 }
 
 export interface ComposeUpdateOperation {

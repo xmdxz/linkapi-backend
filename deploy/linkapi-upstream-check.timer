@@ -1,0 +1,10 @@
+[Unit]
+Description=Check daily for an official Sub2API release
+
+[Timer]
+OnCalendar=*-*-* 02:40:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

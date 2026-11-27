@@ -109,9 +109,10 @@ func (o Operation) Active() bool {
 }
 
 type Check struct {
-	Release   *Release   `json:"release,omitempty"`
-	Operation *Operation `json:"operation,omitempty"`
-	Warning   string     `json:"warning,omitempty"`
+	Release   *Release       `json:"release,omitempty"`
+	Operation *Operation     `json:"operation,omitempty"`
+	Warning   string         `json:"warning,omitempty"`
+	Upstream  *UpstreamCheck `json:"upstream,omitempty"`
 }
 
 func DecodeJSON(r io.Reader, out any) error {

@@ -15,16 +15,17 @@ import (
 // HostConfig is loaded on the host. Its state and release files must be
 // writable only by the operators of this Compose deployment.
 type HostConfig struct {
-	SocketPath      string   `json:"socket_path"`
-	SocketGID       int      `json:"socket_gid"`
-	StateDir        string   `json:"state_dir"`
-	ManifestPath    string   `json:"manifest_path"`
-	ImageRepository string   `json:"image_repository"`
-	ProjectDir      string   `json:"project_dir"`
-	ProjectName     string   `json:"project_name"`
-	ComposeFiles    []string `json:"compose_files"`
-	EnvFile         string   `json:"env_file,omitempty"`
-	HealthPort      int      `json:"health_port"`
+	SocketPath        string   `json:"socket_path"`
+	SocketGID         int      `json:"socket_gid"`
+	StateDir          string   `json:"state_dir"`
+	ManifestPath      string   `json:"manifest_path"`
+	UpstreamCheckPath string   `json:"upstream_check_path,omitempty"`
+	ImageRepository   string   `json:"image_repository"`
+	ProjectDir        string   `json:"project_dir"`
+	ProjectName       string   `json:"project_name"`
+	ComposeFiles      []string `json:"compose_files"`
+	EnvFile           string   `json:"env_file,omitempty"`
+	HealthPort        int      `json:"health_port"`
 }
 
 func (c HostConfig) Validate() error {
@@ -36,6 +37,9 @@ func (c HostConfig) Validate() error {
 	paths = append(paths, c.ComposeFiles...)
 	if c.EnvFile != "" {
 		paths = append(paths, c.EnvFile)
+	}
+	if c.UpstreamCheckPath != "" {
+		paths = append(paths, c.UpstreamCheckPath)
 	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
@@ -143,11 +147,15 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	release, err := a.readRelease()
+	current := r.URL.Query().Get("version")
 	switch {
 	case err != nil:
 		result.Warning = "The custom release manifest is unavailable or invalid."
-	case newerVersion(release.Version, r.URL.Query().Get("version")):
+	case newerVersion(release.Version, current):
 		result.Release = &release
+	}
+	if r.URL.Query().Get("status_schema") == "2" {
+		result.Upstream = a.upstreamCheck(current, result.Release, time.Now())
 	}
 	writeJSON(w, http.StatusOK, result)
 }

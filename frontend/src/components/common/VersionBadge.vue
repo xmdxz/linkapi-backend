@@ -6,11 +6,13 @@
         @click="toggleDropdown"
         class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
         :class="[
-          hasUpdate
-            ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
-            : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
+          upstreamConflict
+            ? 'bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950 dark:text-red-200'
+            : hasUpdate
+              ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
+              : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
         ]"
-        :title="hasUpdate ? t('version.updateAvailable') : t('version.upToDate')"
+        :title="versionStatusTitle"
       >
         <span v-if="currentVersion" class="font-medium">v{{ currentVersion }}</span>
         <span
@@ -18,7 +20,8 @@
           class="h-3 w-12 animate-pulse rounded bg-gray-200 font-medium dark:bg-dark-600"
         ></span>
         <!-- Update indicator -->
-        <span v-if="hasUpdate" class="relative flex h-2 w-2">
+        <Icon v-if="upstreamConflict" name="exclamationCircle" size="xs" aria-hidden="true" />
+        <span v-else-if="hasUpdate" class="relative flex h-2 w-2">
           <span
             class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"
           ></span>
@@ -89,7 +92,7 @@
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!hasUpdate && !updaterWarning && !composeBusy"
+                    v-if="!hasUpdate && !upstreamCheck && !updaterWarning && !composeBusy"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
@@ -109,7 +112,7 @@
                   {{
                     updaterWarning || (hasUpdate
                       ? t('version.latestVersion') + ': v' + latestVersion
-                      : t('version.upToDate'))
+                      : t(upstreamCheck ? 'version.upstream.noImage' : 'version.upToDate'))
                   }}
                 </p>
               </div>
@@ -120,6 +123,20 @@
               >
                 {{ t('version.imageBuild', { version: currentVersion }) }}
               </p>
+
+              <div
+                v-if="upstreamCheck"
+                role="status"
+                class="mb-3 border-l-4 px-3 py-2 text-sm"
+                :class="upstreamConflict
+                  ? 'border-red-500 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100'
+                  : 'border-gray-300 bg-gray-50 text-gray-800 dark:border-dark-500 dark:bg-dark-900 dark:text-dark-200'"
+              >
+                <p class="font-semibold">{{ versionStatusTitle }}</p>
+                <p class="mt-1 text-xs">
+                  {{ t(upstreamConflict ? 'version.upstream.resolve' : 'version.upstream.verify') }}
+                </p>
+              </div>
 
               <div
                 v-if="composeOperation"
@@ -701,6 +718,17 @@ const releaseInfo = computed(() => appStore.releaseInfo)
 const buildType = computed(() => appStore.buildType)
 const updateMode = computed(() => appStore.updateMode)
 const updaterWarning = computed(() => appStore.updateWarning)
+const upstreamCheck = computed(() => appStore.upstreamCheck)
+const upstreamConflict = computed(() => upstreamCheck.value?.result === 'conflict')
+const versionStatusTitle = computed(() => {
+  const upstream = upstreamCheck.value
+  if (upstream) {
+    return t(upstreamConflict.value ? 'version.upstream.conflict' : 'version.upstream.pending', {
+      version: upstream.version
+    })
+  }
+  return t(hasUpdate.value ? 'version.updateAvailable' : 'version.upToDate')
+})
 const composeOperation = ref<ComposeUpdateOperation>()
 
 function operationActive(operation?: ComposeUpdateOperation) {

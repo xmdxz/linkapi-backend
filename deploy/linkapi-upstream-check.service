@@ -1,0 +1,15 @@
+[Unit]
+Description=Check the latest official Sub2API release against custom
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=linkapi-release
+EnvironmentFile=/etc/linkapi-updater/upstream-check.env
+Environment=GIT_TERMINAL_PROMPT=0
+StateDirectory=linkapi-release-check
+StateDirectoryMode=0700
+PrivateTmp=true
+NoNewPrivileges=true
+ExecStart=/usr/bin/python3 /usr/local/libexec/linkapi/check-upstream-release.py --source ${LINKAPI_SOURCE_REPO} --refresh-custom --output /var/lib/linkapi-release-check/official-release-check.json

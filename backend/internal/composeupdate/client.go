@@ -40,7 +40,7 @@ func (e *ClientError) Error() string {
 
 func (c *Client) Check(ctx context.Context, version string) (Check, error) {
 	var result Check
-	err := c.request(ctx, http.MethodGet, "/check?version="+url.QueryEscape(version), nil, &result)
+	err := c.request(ctx, http.MethodGet, "/check?status_schema=2&version="+url.QueryEscape(version), nil, &result)
 	return result, err
 }
 
