@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"mime"
@@ -29,14 +28,14 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 	body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
 	if err != nil {
 		c.Abort()
-		if maxErr, ok := extractMaxBytesError(err); ok {
-			h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
-		} else {
-			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		reqLog := requestLogger(c, "handler.openai_gateway.seedance_video")
+		if !handleRequestBodyReadError(c, reqLog, err) {
+			status, message := requestBodyReadFailure(reqLog, c.Request, err)
+			h.errorResponse(c, status, "invalid_request_error", message)
 		}
 		return
 	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	c.Request.Body = pkghttputil.NewPrereadBody(body)
 	if gjson.GetBytes(body, "model").String() != service.SeedanceModel {
 		return
 	}
