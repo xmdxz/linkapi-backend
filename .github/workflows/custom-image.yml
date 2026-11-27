@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.platform == 'linux/amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 45
     outputs:
       version: ${{ steps.source.outputs.version }}
@@ -79,8 +79,6 @@ jobs:
           go test ./internal/composeupdate ./cmd/compose-updater ./cmd/server ./internal/server/routes
           go test -tags unit ./internal/handler/admin -run '^TestSystemHandler'
           go test ./internal/service -run 'Seedance|CustomUpdate|UpdateService'
-      - uses: docker/setup-qemu-action@v3
-        if: steps.source.outputs.version != '' && steps.previous_candidate.outputs.cache-hit != 'true'
       - uses: docker/setup-buildx-action@v3
         if: steps.source.outputs.version != '' && steps.previous_candidate.outputs.cache-hit != 'true'
       - name: Build and verify the image
@@ -118,7 +116,7 @@ jobs:
   publish:
     needs: package
     if: needs.package.outputs.publish == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.package.outputs.platform == 'linux/amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     permissions:
       contents: read
