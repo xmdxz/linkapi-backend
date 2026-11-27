@@ -49,7 +49,17 @@ func RegisterGatewayRoutes(
 	clientRequestID := middleware.ClientRequestID()
 	opsErrorLogger := handler.OpsErrorLoggerMiddleware(opsService)
 	endpointNorm := handler.InboundEndpointMiddleware()
-	compositeTarget := compositeTargetPlatformMiddleware(compositeResolver)
+	routeCompositeTarget := compositeTargetPlatformMiddleware(compositeResolver)
+	compositeTarget := func(c *gin.Context) {
+		// Seedance selects its dedicated upstream using the original model.
+		if c.Request.Method == http.MethodPost && c.FullPath() == "/v1/videos" {
+			h.OpenAIGateway.SeedanceVideoDispatch(c)
+			if c.IsAborted() {
+				return
+			}
+		}
+		routeCompositeTarget(c)
+	}
 	compositeGeminiTarget := compositeGeminiTargetPlatformMiddleware(compositeResolver)
 
 	// 未分组 Key 拦截中间件（按协议格式区分错误响应）
@@ -205,7 +215,6 @@ func RegisterGatewayRoutes(
 	gateway.GET("/sub2api/billing", h.Gateway.KeyBillingInfo)
 	gateway.Use(groupModelAllowlist)
 	gateway.Use(rejectConflictingFields)
-	gateway.POST("/videos", h.OpenAIGateway.SeedanceVideoDispatch, compositeTarget, requireGroupAnthropic, videoGenerationHandler)
 	gateway.Use(compositeTarget)
 	gateway.Use(requireGroupAnthropic)
 	{
@@ -288,6 +297,7 @@ func RegisterGatewayRoutes(
 		gateway.DELETE("/images/batches/:id/outputs", h.BatchImage.DeleteOutputs)
 		// OpenAI-compatible clients may create through /videos; xAI receives the
 		// canonical /videos/generations route inside the Grok media forwarder.
+		gateway.POST("/videos", videoGenerationHandler)
 		gateway.POST("/videos/generations", videoGenerationHandler)
 		gateway.POST("/videos/edits", videoEditHandler)
 		gateway.POST("/videos/extensions", videoExtensionHandler)
