@@ -78,6 +78,9 @@ func RegisterAdminRoutes(
 
 		// 运维监控（Ops）
 		registerOpsRoutes(admin, h)
+		if h.OpenAIGateway != nil {
+			admin.POST("/seedance/videos/:request_id/reconcile", h.OpenAIGateway.ReconcileSeedanceVideo)
+		}
 
 		// 系统管理
 		registerSystemRoutes(admin, h)

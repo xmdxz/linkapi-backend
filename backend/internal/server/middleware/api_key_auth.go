@@ -169,7 +169,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		// Async image task polling only reads data that already belongs to the
 		// authenticated key and must remain available after the completed
 		// generation consumes the key's remaining balance.
-		skipBilling := c.Request.URL.Path == "/v1/usage" || billingInfoRequest || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path)
+		skipBilling := c.Request.URL.Path == "/v1/usage" || billingInfoRequest || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) || isSeedanceTaskRead(c)
 
 		// ── 4. SimpleMode → early return ─────────────────────────────
 
@@ -331,6 +331,16 @@ func isOpenAICompatibleAPIKeyRequest(c *gin.Context) bool {
 		}
 	}
 	return false
+}
+
+func isSeedanceTaskRead(c *gin.Context) bool {
+	switch c.FullPath() {
+	case "/v1/videos/:request_id", "/v1/videos/:request_id/content":
+		return (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
+			service.IsSeedanceTaskID(c.Param("request_id"))
+	default:
+		return false
+	}
 }
 
 func isAsyncImageTaskRead(method, path string) bool {

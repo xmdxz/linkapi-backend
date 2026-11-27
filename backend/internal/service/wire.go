@@ -96,6 +96,12 @@ func ProvideOAuthRefreshAPI(accountRepo AccountRepository, tokenCache GeminiToke
 	return NewOAuthRefreshAPI(accountRepo, tokenCache)
 }
 
+func ProvideSeedanceService(cfg *config.Config, gateway *OpenAIGatewayService, keys *APIKeyService, store SeedanceTaskStore, billing SeedanceBillingRepository) *SeedanceService {
+	svc := NewSeedanceService(cfg, gateway, keys, store, billing)
+	svc.Start()
+	return svc
+}
+
 func ProvideBatchImageModelPricingResolver(resolver *ModelPricingResolver) *BatchImageModelPricingResolver {
 	return &BatchImageModelPricingResolver{Resolver: resolver}
 }
@@ -773,6 +779,7 @@ var ProviderSet = wire.NewSet(
 	NewOpenAIGatewayService,
 	ProvideImageStorageSettingService,
 	ProvideImageTaskService,
+	ProvideSeedanceService,
 	ProvideBatchImageModelPricingResolver,
 	NewBatchImagePublicService,
 	NewBatchImageDownloadService,

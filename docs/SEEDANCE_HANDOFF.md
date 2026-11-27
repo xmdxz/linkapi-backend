@@ -2,7 +2,7 @@
 
 ## 开发位置和目标
 
-- 后端开发仓库在 `/home/ubuntu/project/sub2api-custom`，分支为 `seedance`。基于当前生产的官方 `v0.1.176`，提交 `e803e3851c0a7e222cfadeafad7b8636ab959d11`。`upstream` 指向 `https://github.com/Wei-Shaw/sub2api.git`。官方源码参考仍在 `/home/ubuntu/project/sub2api`，前端二开仍在 `/home/ubuntu/project/sub2api-frontend/frontend-dev`。前端仓已有其他未提交改动。
+- 后端开发仓库在 `/home/ubuntu/project/sub2api-custom`，分支为 `custom`。基于当前生产的官方 `v0.1.176`，提交 `e803e3851c0a7e222cfadeafad7b8636ab959d11`。`upstream` 指向 `https://github.com/Wei-Shaw/sub2api.git`。官方源码参考仍在 `/home/ubuntu/project/sub2api`，前端二开仍在 `/home/ubuntu/project/sub2api-frontend/frontend-dev`。前端仓已有其他未提交改动。
 - 首版目标是用本站 API Key、分组、余额和用量明细销售上游 Seedance 2.5。后端做鉴权、协议转发、任务归属和按用量结算。提示词、参考素材和视频内容透传，后端无需转码或保存素材与成品。
 - 首版以 `v0.1.176` 为基线，保留现有 PostgreSQL 表结构，无新增 SQL 迁移。用现有 Redis 保存任务状态，现有账务接口负责扣费和记录用量。后续官方版本自带的数据库迁移按跟版流程处理。
 - 本次交接只完成了评估、一次真实上游验收和开发仓初始化。后端实现、隔离验收、发布自动化和生产切换均待完成。生产发布需要用户授权。
@@ -56,7 +56,7 @@
 
 ## 跟版和生产切换
 
-- `upstream` 用来获取官方提交和标签，私有后端仓配置为 `origin`，用来保存二开分支和发布分支。执行 `git fetch upstream --tags` 会更新官方引用，当前 `seedance` 分支保持原位。官方发布新版后，以新版标签创建发布分支，移植 Seedance 的小批提交，验收后用官方 Dockerfile 构建带二开版本标签的镜像。把完成的分支推到自己的 `origin`。
+- `upstream` 用来获取官方提交和标签，私有后端仓配置为 `origin`，用来保存二开分支和发布分支。执行 `git fetch upstream --tags` 会更新官方引用，当前 `custom` 分支保持原位。官方发布新版后，以新版标签创建发布分支，移植 Seedance 的小批提交，验收后用官方 Dockerfile 构建带二开版本标签的镜像。把完成的分支推到自己的 `origin`。
 - 现有页面的「立即更新」下载官方二进制并替换程序。后续一键更新可以保留按钮，改为从自有发布清单读取已验收镜像，并由宿主机更新服务切换 Compose 的 `sub2api` 服务。CI 构建和回归测试应在点击前完成。此工作独立于首版 Seedance 接入。[现有更新实现](https://github.com/Wei-Shaw/sub2api/blob/v0.1.176/backend/internal/service/update_service.go#L163)
 - 当前生产仍是 `weishaw/sub2api:latest`，实际 `v0.1.176`。官方更新流程没有自动备份 PostgreSQL，程序文件 `.backup` 是二进制备份。评估时核对到本站内置定时备份开关已开、S3 未配置、成功记录为 0。未确认外部备份。后续如果同时升级官方基线，需把官方启动迁移与本次 Seedance 的零新增迁移分开验收。[官方 Docker 及迁移文档](https://github.com/Wei-Shaw/sub2api/blob/v0.2.25/deploy/README.md)
 
@@ -64,7 +64,31 @@
 
 ```bash
 git remote add origin 'YOUR_PRIVATE_BACKEND_REPOSITORY_URL'
-git push -u origin seedance
+git push -u origin custom
 ```
 
-这会保存交接文档和 `seedance` 分支所基于的官方提交。日常二开在本地提交后用 `git push` 更新自己的仓库。需要查看官方新版本时执行 `git fetch upstream --tags`。设置上述分支跟踪后，`seedance` 上的默认 `git pull` 从自己的 `origin` 同步。
+这会保存交接文档和 `custom` 分支所基于的官方提交。日常二开在本地提交后用 `git push` 更新自己的仓库。需要查看官方新版本时执行 `git fetch upstream --tags`。设置上述分支跟踪后，`custom` 上的默认 `git pull` 从自己的 `origin` 同步。
+
+## 后端运行配置
+
+为 Seedance 使用独立的 OpenAI API Key 类型上游账号和专用分组，账号需要绑定该组。账号的 `base_url` 和 `api_key` 从管理员服务端设置读取。运行配置可使用以下环境变量启用提交。
+
+| 环境变量 | 值 |
+| --- | --- |
+| `SEEDANCE_GROUP_ID` | 专用站内分组 ID |
+| `SEEDANCE_ACCOUNT_ID` | 专用上游账号 ID |
+| `SEEDANCE_PRICE_480P` | 480p 本站每秒售价，USD 十进制 |
+| `SEEDANCE_PRICE_720P` | 720p 本站每秒售价，USD 十进制 |
+| `SEEDANCE_PRICE_1080P` | 1080p 本站每秒售价，USD 十进制 |
+
+提交时冻结售价和分组视频倍率，等待最终计量期间预占 30 秒生成的售价。有参考视频时额外预占 30.2 秒的售价。预占参与 Seedance 并发提交的额度校验。完成后按实际计量扣款，释放预占。任务状态、预占和请求去重键随 Redis 持久化，扣费、Key 配额和用量行通过同一 PostgreSQL 事务入账。反向代理和网关请求体上限应至少为 64 MiB，内容路由应支持流式下载。
+
+提交重试应保留 `metadata.client_request_id` 和相同输入。本站把稳定任务 ID 作为发送给上游的 `metadata.client_request_id`。上游响应不明且未取得任务 ID 时，本站保留该任务为 `submission_unknown`。管理员核对上游的原请求后，可调用 `POST /api/v1/admin/seedance/videos/{id}/reconcile` 提交 `{"upstream_id":"task_..."}` 恢复轮询。若确认上游未创建任务，则提交 `{"rejected":true}` 结束任务并释放预占。
+
+隔离验收从 `backend/` 执行。测试会对指定的临时数据库执行基线迁移，通过本地模拟上游测试视频接口。
+
+```bash
+SUB2API_SEEDANCE_TEST_POSTGRES='<隔离 PostgreSQL DSN>' \
+SUB2API_SEEDANCE_TEST_REDIS='<隔离 Redis host:port>' \
+go test -tags integration ./internal/server/routes -run '^TestSeedanceVideoIsolation$' -count=1
+```
