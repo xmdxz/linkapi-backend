@@ -186,6 +186,7 @@ export default {
     proxies: 'Proxies',
     redeemCodes: 'Redeem Codes',
     ops: 'Ops',
+    updateHistory: 'Update history',
     promoCodes: 'Promo Codes',
     settings: 'Settings',
     myAccount: 'My Account',

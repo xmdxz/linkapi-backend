@@ -35,6 +35,51 @@ type systemHandlerUpdateServiceStub struct {
 	rollbackVersions      []service.RollbackVersion
 	rollbackVersionsErr   error
 	rollbackVersionsCall  int
+	updateHistory         service.UpdateEventHistory
+	attemptQuery          service.UpdateAttemptQuery
+}
+
+func (s *systemHandlerUpdateServiceStub) ListUpdateEvents(context.Context) (service.UpdateEventHistory, error) {
+	return s.updateHistory, nil
+}
+
+func (s *systemHandlerUpdateServiceStub) ListUpdateAttempts(_ context.Context, query service.UpdateAttemptQuery) (service.UpdateAttemptHistory, error) {
+	s.attemptQuery = query
+	return service.UpdateAttemptHistory{Attempts: []service.UpdateAttempt{}}, nil
+}
+
+func TestSystemHandlerListUpdateAttemptsParsesFilters(t *testing.T) {
+	updater := &systemHandlerUpdateServiceStub{}
+	router := gin.New()
+	router.GET("/update-events", NewSystemHandler(updater, nil).ListUpdateEvents)
+	valid := httptest.NewRecorder()
+	router.ServeHTTP(valid, httptest.NewRequest(http.MethodGet, "/update-events?view=attempts&version=v0.2.26-c.1.0&scope=versions&outcome=failed&limit=1&cursor=next&from=2026-11-28T00:00:00Z", nil))
+	require.Equal(t, http.StatusOK, valid.Code)
+	require.Contains(t, valid.Body.String(), `"attempts":[]`)
+	require.Equal(t, "v0.2.26-c.1.0", updater.attemptQuery.Version)
+	require.Equal(t, "failed", updater.attemptQuery.Outcome)
+	require.Equal(t, "next", updater.attemptQuery.Cursor)
+	require.Equal(t, 1, updater.attemptQuery.Limit)
+	require.NotNil(t, updater.attemptQuery.From)
+	for _, query := range []string{"limit=31", "to=not-a-date"} {
+		invalid := httptest.NewRecorder()
+		router.ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "/update-events?view=attempts&"+query, nil))
+		require.Equal(t, http.StatusBadRequest, invalid.Code)
+	}
+}
+
+func TestSystemHandlerListUpdateEventsReturnsSavedHistory(t *testing.T) {
+	updater := &systemHandlerUpdateServiceStub{updateHistory: service.UpdateEventHistory{
+		Events: []composeupdate.Event{{ID: "actions:1:1", Stage: "branch_ci", Status: "warning"}}, SyncFailed: true,
+	}}
+	router := gin.New()
+	router.GET("/api/v1/admin/system/update-events", NewSystemHandler(updater, nil).ListUpdateEvents)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/admin/system/update-events", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+	require.Contains(t, recorder.Body.String(), `"sync_failed":true`)
+	require.Contains(t, recorder.Body.String(), `"id":"actions:1:1"`)
 }
 
 type systemHandlerComposeUpdaterStub struct {

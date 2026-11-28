@@ -48,6 +48,7 @@ export const useAppStore = defineStore('app', () => {
   const updateOperation = ref<VersionInfo['update_operation']>()
   const updateWarning = ref<VersionInfo['warning']>()
   const upstreamCheck = ref<VersionInfo['upstream_check']>()
+  const updateBlocking = ref<VersionInfo['blocking']>()
 
   // Auto-incrementing ID for toasts
   let toastIdCounter = 0
@@ -259,6 +260,7 @@ export const useAppStore = defineStore('app', () => {
         update_operation: updateOperation.value,
         warning: updateWarning.value,
         upstream_check: upstreamCheck.value,
+        blocking: updateBlocking.value,
         cached: true
       }
     }
@@ -281,6 +283,7 @@ export const useAppStore = defineStore('app', () => {
       updateOperation.value = data.update_operation
       updateWarning.value = data.warning
       upstreamCheck.value = data.upstream_check
+      updateBlocking.value = data.blocking
       versionLoaded.value = true
       return data
     } catch (error) {
@@ -482,6 +485,7 @@ export const useAppStore = defineStore('app', () => {
     updateOperation,
     updateWarning,
     upstreamCheck,
+    updateBlocking,
     releaseInfo,
 
     // Computed

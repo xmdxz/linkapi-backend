@@ -129,6 +129,7 @@ var ProviderSet = wire.NewSet(
 	NewIdentityCache,
 	NewRedeemCache,
 	NewUpdateCache,
+	NewUpdateEventRepository,
 	NewGeminiTokenCache,
 	NewImageTaskStore,
 	NewSeedanceTaskStore,

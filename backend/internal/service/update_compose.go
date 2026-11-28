@@ -49,6 +49,11 @@ func (s *UpdateService) checkCustomUpdate(ctx context.Context) *UpdateInfo {
 	info.Warning = check.Warning
 	info.UpdateOperation = check.Operation
 	info.UpstreamCheck = check.Upstream
+	if check.Blocking != nil && check.Blocking.Status == "failed" {
+		if safe, ok := safeUpdateEvent(*check.Blocking); ok {
+			info.Blocking = &safe
+		}
+	}
 	if check.Release != nil {
 		info.HasUpdate = true
 		info.LatestVersion = check.Release.Version

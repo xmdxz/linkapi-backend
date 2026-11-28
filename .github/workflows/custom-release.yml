@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-      - name: Build and verify the release image
+      - name: Build the release image
         env:
           DOCKER_DEFAULT_PLATFORM: linux/arm64
         run: |
@@ -44,9 +44,14 @@ jobs:
           export LINKAPI_IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
           export LINKAPI_SOURCE_URL="https://github.com/${GITHUB_REPOSITORY}"
           version="${GITHUB_REF_NAME#v}"
-          image="$LINKAPI_IMAGE_REPOSITORY:$version"
           deploy/build-custom-image.sh "$version"
-          deploy/verify-custom-image.sh "$image" "$version"
+      - name: Verify the release container
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}"
+          deploy/verify-custom-image.sh "$image" "${GITHUB_REF_NAME#v}"
+      - name: Save the verified image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}"
           docker image save "$image" | gzip -1 > "$RUNNER_TEMP/release-image.tar.gz"
       - uses: actions/upload-artifact@v6
         with:
@@ -76,7 +81,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish the pinned image and GitHub Release
+      - name: Verify the pinned image and publish to GHCR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -106,6 +111,11 @@ jobs:
           jq -n --arg version "$version" --arg baseline "$baseline" --arg commit "$commit" \
             --arg image "$image_ref" --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes "$notes" \
             '{version:$version,upstream_version:$baseline,commit:$commit,image:$image,published_at:$published,notes:$notes}' > "$manifest"
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          manifest="$RUNNER_TEMP/release.arm64.json"
           gh release create "$GITHUB_REF_NAME" "$manifest" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes" --latest=false
-          printf 'Published `%s` at `%s`. No environment was switched.\n' "$GITHUB_REF_NAME" "$image_ref" >> "$GITHUB_STEP_SUMMARY"
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" --latest=false
+          printf 'Published `%s` at `%s`. No environment was switched.\n' "$GITHUB_REF_NAME" "$(jq -er .image "$manifest")" >> "$GITHUB_STEP_SUMMARY"

@@ -609,6 +609,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/update-history',
+    name: 'AdminUpdateHistory',
+    component: () => import('@/views/admin/UpdateHistoryView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Update History',
+      titleKey: 'version.history.title',
+      descriptionKey: 'version.history.description'
+    }
+  },
+  {
     path: '/admin/settings',
     name: 'AdminSettings',
     component: () => import('@/views/admin/SettingsView.vue'),

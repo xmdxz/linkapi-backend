@@ -48,7 +48,7 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return errors.New("another updater is using this state directory")
 	}
@@ -61,7 +61,7 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	var discoveryDone chan struct{}
@@ -69,7 +69,7 @@ func run(path string) error {
 		discoveryDone = make(chan struct{})
 		go func() {
 			defer close(discoveryDone)
-			composeupdate.DiscoverReleases(ctx, cfg, os.Getenv("LINKAPI_RELEASE_TOKEN"))
+			agent.DiscoverReleases(ctx, os.Getenv("LINKAPI_RELEASE_TOKEN"))
 		}()
 	}
 	done := make(chan struct{})

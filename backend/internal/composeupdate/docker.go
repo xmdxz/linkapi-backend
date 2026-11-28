@@ -14,6 +14,8 @@ import (
 
 const serviceName = "sub2api"
 
+var errSwitchHealth = errors.New("running container image or version differs from the approved release")
+
 type dockerDeployment struct {
 	cfg HostConfig
 }
@@ -120,7 +122,7 @@ func (d dockerDeployment) Switch(ctx context.Context, ref string, want installed
 	}
 	running, err := d.Running(ctx)
 	if err != nil || running != want {
-		return errors.New("running container image or version differs from the approved release")
+		return errSwitchHealth
 	}
 	return nil
 }

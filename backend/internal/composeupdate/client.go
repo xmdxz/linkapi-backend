@@ -40,7 +40,13 @@ func (e *ClientError) Error() string {
 
 func (c *Client) Check(ctx context.Context, version string) (Check, error) {
 	var result Check
-	err := c.request(ctx, http.MethodGet, "/check?status_schema=2&version="+url.QueryEscape(version), nil, &result)
+	err := c.request(ctx, http.MethodGet, "/check?status_schema=3&version="+url.QueryEscape(version), nil, &result)
+	return result, err
+}
+
+func (c *Client) Events(ctx context.Context) ([]Event, error) {
+	var result []Event
+	err := c.request(ctx, http.MethodGet, "/events", nil, &result)
 	return result, err
 }
 
@@ -69,7 +75,7 @@ func (c *Client) request(ctx context.Context, method, path string, body *StartRe
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiError struct {
 			Code string `json:"code"`

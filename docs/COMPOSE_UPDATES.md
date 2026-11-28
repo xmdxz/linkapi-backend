@@ -42,3 +42,11 @@ git push origin refs/tags/v0.2.26-c.1.0
 把 Compose 覆盖文件放在 `compose_files` 最后，运行 `systemd-tmpfiles --create /etc/tmpfiles.d/linkapi-updater.conf` 准备目录。socket 目录的组 ID 应匹配应用容器 GID（默认 `1000`）。首次切换到支持代理的二开镜像仍走既有部署流程，确认 `/health` 返回版本，管理端可连接更新代理。生成的 `<state_dir>/image.override.yml` 优先于其他 Compose 文件；手动管理时也要把它作为最后一个 `-f` 文件。
 
 切换前代理保留当前镜像。失败结果见版本面板或 `<state_dir>/operation.json`。自动发现的通用清单不授权自动回退；人工清单仅在验证数据库兼容、并明确填写与实际旧版本一致的 `rollback_from` 时才允许自动回退。
+
+## 发布与更新记录
+
+版本面板仅展示当前运行版本最近一次尝试的摘要。「查询历史」打开管理侧栏的独立记录页并预筛选当前版本。记录按版本及发布、安装尝试分组，普通分支 CI 独立展示。按版本、结果和时间筛选时，服务端先筛选尝试再分页，不会截断已保存的步骤记录。
+
+流水线按实际是否阻断发版区分失败与提醒，不按检查工具名称判断。允许失败的检查可在后续步骤用 `Advisory: <code>` 将告警标记到记录中（`code` 使用小写字母、数字和下划线，并以字母开头）；这样即使 GitHub 将该失败归并为成功，站点仍能显示告警。普通分支 CI 失败也只作为提示。原始 CI 日志通过记录链接在 GitHub 查看。
+
+宿主机发现历史还需要私有仓读取令牌具有 **Actions: Read-only**，原有 **Contents: Read-only** 仍用于发现 Release。缺少 Actions 权限不阻断版本发现和安装，但不会取得相应 CI 记录。

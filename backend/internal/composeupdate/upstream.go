@@ -1,6 +1,8 @@
 package composeupdate
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -14,6 +16,18 @@ type UpstreamCheck struct {
 }
 
 func (a *Agent) upstreamCheck(current string, offered *Release, now time.Time) *UpstreamCheck {
+	report := a.readUpstream(now)
+	if report == nil || report.Result == "included" {
+		return nil
+	}
+	baseline := strings.TrimPrefix(report.Version, "v")
+	if !newerVersion(baseline, current) || (offered != nil && !newerVersion(baseline, offered.Version)) {
+		return nil
+	}
+	return report
+}
+
+func (a *Agent) readUpstream(now time.Time) *UpstreamCheck {
 	if a.cfg.UpstreamCheckPath == "" {
 		return nil
 	}
@@ -21,7 +35,7 @@ func (a *Agent) upstreamCheck(current string, offered *Release, now time.Time) *
 	if err != nil {
 		return nil
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	var report UpstreamCheck
 	if err := DecodeJSON(file, &report); err != nil ||
@@ -30,17 +44,31 @@ func (a *Agent) upstreamCheck(current string, offered *Release, now time.Time) *
 		return nil
 	}
 	switch report.Result {
-	case "clean", "conflict":
+	case "clean", "conflict", "included":
 	default:
 		return nil
 	}
 	baseline, ok := strings.CutPrefix(report.Version, "v")
 	parts := versionPattern.FindStringSubmatch(baseline)
-	if !ok || parts == nil || parts[4] != "" || parts[5] != "" || !newerVersion(baseline, current) {
-		return nil
-	}
-	if offered != nil && !newerVersion(baseline, offered.Version) {
+	if !ok || parts == nil || parts[4] != "" || parts[5] != "" {
 		return nil
 	}
 	return &report
+}
+
+func (a *Agent) recordUpstream() {
+	report := a.readUpstream(time.Now())
+	if report == nil {
+		return
+	}
+	status, message := "succeeded", "Official tag merges cleanly into the custom branch."
+	switch report.Result {
+	case "conflict":
+		status, message = "failed", "The official tag has merge conflicts with the custom branch."
+	case "included":
+		status, message = "skipped", "The official tag is already included in the custom branch."
+	}
+	id := fmt.Sprintf("upstream:%x", sha256.Sum256([]byte(report.Version+report.CustomCommit+report.CheckedAt.Format(time.RFC3339Nano))))
+	a.recordEvents(Event{ID: id, Source: "upstream", Version: report.Version, OperationID: id,
+		Stage: "merge_preflight", Status: status, Message: message, OccurredAt: report.CheckedAt})
 }

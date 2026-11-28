@@ -138,6 +138,7 @@ func (o Operation) Active() bool {
 }
 
 type Check struct {
+	Blocking  *Event         `json:"blocking,omitempty"`
 	Release   *Release       `json:"release,omitempty"`
 	Operation *Operation     `json:"operation,omitempty"`
 	Warning   string         `json:"warning,omitempty"`

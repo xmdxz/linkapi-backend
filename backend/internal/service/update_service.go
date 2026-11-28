@@ -62,12 +62,15 @@ type GitHubReleaseClient interface {
 
 // UpdateService handles software updates
 type UpdateService struct {
-	customBuild    bool
-	composeUpdater *composeupdate.Client
-	cache          UpdateCache
-	githubClient   GitHubReleaseClient
-	currentVersion string
-	buildType      string // "source" for manual builds, "release" for CI builds
+	customBuild         bool
+	composeUpdater      *composeupdate.Client
+	updateEvents        UpdateEventRepository
+	stopUpdateEventSync context.CancelFunc
+	updateEventSyncDone chan struct{}
+	cache               UpdateCache
+	githubClient        GitHubReleaseClient
+	currentVersion      string
+	buildType           string // "source" for manual builds, "release" for CI builds
 }
 
 // NewUpdateService creates a new UpdateService
@@ -86,6 +89,7 @@ type UpdateInfo struct {
 	UpdateTarget    string                       `json:"update_target,omitempty"`
 	UpdateOperation *composeupdate.Operation     `json:"update_operation,omitempty"`
 	UpstreamCheck   *composeupdate.UpstreamCheck `json:"upstream_check,omitempty"`
+	Blocking        *composeupdate.Event         `json:"blocking,omitempty"`
 	CurrentVersion  string                       `json:"current_version"`
 	LatestVersion   string                       `json:"latest_version"`
 	HasUpdate       bool                         `json:"has_update"`

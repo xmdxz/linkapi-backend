@@ -22,12 +22,64 @@ export interface VersionInfo {
   update_mode?: 'compose' | 'disabled'
   update_target?: string
   update_operation?: ComposeUpdateOperation
+  blocking?: UpdateEvent
   upstream_check?: {
     version: string
     result: 'included' | 'clean' | 'conflict'
     custom_commit: string
     checked_at: string
   }
+}
+
+export type UpdateOutcome = 'queued' | 'running' | 'succeeded' | 'failed' | 'warning' | 'skipped'
+export type UpdateHistoryScope = 'versions' | 'branch'
+
+export interface UpdateEvent {
+  id: string
+  source: 'release' | 'install' | 'upstream'
+  version: string
+  operation_id: string
+  stage: string
+  status: UpdateOutcome
+  message: string
+  url?: string
+  occurred_at: string
+}
+
+export interface UpdateAttempt {
+  source: UpdateEvent['source']
+  version: string
+  operation_id: string
+  outcome: UpdateOutcome
+  occurred_at: string
+  events: UpdateEvent[]
+}
+
+export interface UpdateAttemptFilters {
+  scope?: UpdateHistoryScope
+  version?: string
+  outcome?: UpdateOutcome
+  from?: string
+  to?: string
+  cursor?: string
+  limit?: number
+}
+
+interface UpdateAttemptHistory {
+  attempts: UpdateAttempt[]
+  next_cursor?: string
+  sync_failed: boolean
+}
+
+export async function getUpdateAttempts(
+  filters: UpdateAttemptFilters,
+  signal?: AbortSignal
+): Promise<UpdateAttemptHistory> {
+  const { data } = await apiClient.get<UpdateAttemptHistory>('/admin/system/update-events', {
+    params: { ...filters, view: 'attempts' },
+    signal
+  })
+  return data
 }
 
 export interface ComposeUpdateOperation {

@@ -485,6 +485,10 @@ const MCPIcon = {
   render: () => h(Icon, { name: 'mcp' })
 }
 
+const UpdateHistoryIcon = {
+  render: () => h(Icon, { name: 'clock' })
+}
+
 const BellIcon = {
   render: () =>
     h(
@@ -842,7 +846,8 @@ const adminNavItems = computed((): NavItem[] => {
       ],
     },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
-    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
+    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true },
+    { path: '/admin/update-history', label: t('nav.updateHistory'), icon: UpdateHistoryIcon }
   ]
 
   const visible = applyFeatureFlags(baseItems)

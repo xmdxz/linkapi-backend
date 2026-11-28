@@ -82,9 +82,11 @@ type Agent struct {
 	cfg    HostConfig
 	docker deployment
 
-	mu    sync.Mutex
-	state *journal
-	wake  chan struct{}
+	mu       sync.Mutex
+	state    *journal
+	wake     chan struct{}
+	eventsMu sync.Mutex
+	events   []Event
 }
 
 func NewAgent(cfg HostConfig) (*Agent, error) {
@@ -99,9 +101,10 @@ func newAgent(cfg HostConfig, docker deployment) (*Agent, error) {
 	if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
 		return nil, err
 	}
+	a.loadEvents()
 	file, err := os.Open(a.journalPath())
 	if err == nil {
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		var saved journal
 		if err := DecodeJSON(file, &saved); err != nil {
 			return nil, errors.New("could not read updater operation state")
@@ -131,6 +134,7 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("GET /check", a.check)
 	mux.HandleFunc("POST /update", a.start)
 	mux.HandleFunc("GET /operations/{id}", a.status)
+	mux.HandleFunc("GET /events", a.listEvents)
 	return mux
 }
 
@@ -143,7 +147,7 @@ func readManifest(path, repository string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var release Release
 	if err := DecodeJSON(file, &release); err != nil {
 		return Release{}, err
@@ -169,8 +173,12 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	case newerVersion(release.Version, current):
 		result.Release = &release
 	}
-	if r.URL.Query().Get("status_schema") == "2" {
+	schema := r.URL.Query().Get("status_schema")
+	if schema == "2" || schema == "3" {
 		result.Upstream = a.upstreamCheck(current, result.Release, time.Now())
+	}
+	if schema == "3" {
+		result.Blocking = a.blockingEvent(current, result.Release, result.Operation)
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -212,6 +220,7 @@ func (a *Agent) start(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "UPDATE_STATE_UNAVAILABLE")
 		return
 	}
+	a.installEvent(next, "approval", "succeeded", "Administrator approved the pinned release for this site.")
 	writeJSON(w, http.StatusAccepted, next.Operation)
 	select {
 	case a.wake <- struct{}{}:
@@ -268,9 +277,11 @@ func (a *Agent) runPending(ctx context.Context) {
 	}
 
 	if job.Phase == "queued" || job.Phase == "pulling" {
+		a.installEvent(job, "preflight", "running", "Checking the approved manifest and running service.")
 		// The approved manifest can be withdrawn before a switch. A job that
 		// has started replacing the container always recovers its pinned target.
 		if !a.isApproved(job) {
+			a.installEvent(job, "preflight", "failed", "The approved release changed before the container was replaced.")
 			advance("failed", "The approved release changed before the container was replaced.")
 			return
 		}
@@ -279,27 +290,35 @@ func (a *Agent) runPending(ctx context.Context) {
 		previous, err := a.docker.Running(preflight)
 		if err != nil || previous.Version != job.Request.Current {
 			cancel()
+			a.installEvent(job, "preflight", "failed", "The running service did not report the expected healthy version.")
 			advance("failed", "Could not confirm the version and health of the running service.")
 			return
 		}
 		previousRef, err := a.docker.PinPrevious(preflight, previous.ID)
 		cancel()
 		if err != nil {
+			a.installEvent(job, "retain_previous", "failed", "Could not pin the previous image for recovery.")
 			advance("failed", "Could not retain the current image for recovery.")
 			return
 		}
 		job.Previous, job.PreviousRef = previous, previousRef
+		a.installEvent(job, "preflight", "succeeded", "The running version was verified.")
+		a.installEvent(job, "retain_previous", "succeeded", "The previous image was pinned for recovery.")
 		if !advance("pulling", "") {
 			return
 		}
 		pullCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+		a.installEvent(job, "pull", "running", "Pulling the approved digest and checking its version, baseline and commit labels.")
 		id, err := a.docker.Pull(pullCtx, job.Release)
 		cancel()
 		if err != nil {
+			a.installEvent(job, "pull", "failed", "Docker could not pull the approved digest or its image labels did not match the manifest.")
 			advance("failed", "Could not pull or verify the approved image. The running service was left in place.")
 			return
 		}
+		a.installEvent(job, "pull", "succeeded", "The approved digest and image labels were verified.")
 		if !a.isApproved(job) {
+			a.installEvent(job, "revalidate", "failed", "The approved release changed during the pull.")
 			advance("failed", "The approved release changed before the container was replaced.")
 			return
 		}
@@ -307,9 +326,11 @@ func (a *Agent) runPending(ctx context.Context) {
 		running, err := a.docker.Running(preflight)
 		cancel()
 		if err != nil || running != job.Previous {
+			a.installEvent(job, "revalidate", "failed", "The running service changed while pulling the candidate.")
 			advance("failed", "The running service changed while the release was being pulled.")
 			return
 		}
+		a.installEvent(job, "revalidate", "succeeded", "The approved manifest and the running service were unchanged.")
 		job.CandidateID = id
 		if !advance("switching", "") {
 			return
@@ -317,12 +338,21 @@ func (a *Agent) runPending(ctx context.Context) {
 	}
 
 	if job.Phase == "switching" {
+		a.installEvent(job, "switch", "running", "Recreating only the application container and waiting for Compose health checks.")
 		switchCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		err := a.docker.Switch(switchCtx, job.Release.Image, installedImage{ID: job.CandidateID, Version: job.Version})
 		cancel()
 		if err == nil {
+			a.installEvent(job, "switch", "succeeded", "Compose recreated the application container and reported it healthy.")
+			a.installEvent(job, "health", "succeeded", "The running image ID and healthy application version match the approved release.")
 			advance("succeeded", "The new container is healthy and running the approved version.")
 			return
+		}
+		if errors.Is(err, errSwitchHealth) {
+			a.installEvent(job, "switch", "succeeded", "Compose recreated the application container and reported it healthy.")
+			a.installEvent(job, "health", "failed", "Independent verification did not confirm the approved image ID and healthy version.")
+		} else {
+			a.installEvent(job, "switch", "failed", "Compose could not recreate the application container or its readiness check failed.")
 		}
 		if job.Release.RollbackFrom != job.Previous.Version {
 			advance("failed", "The new container failed verification. Automatic rollback is unavailable for this release.")
@@ -333,13 +363,16 @@ func (a *Agent) runPending(ctx context.Context) {
 		}
 	}
 	if job.Phase == "rolling_back" {
+		a.installEvent(job, "rollback", "running", "Restoring the previously pinned application image.")
 		rollbackCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		err := a.docker.Switch(rollbackCtx, job.PreviousRef, job.Previous)
 		cancel()
 		if err != nil {
+			a.installEvent(job, "rollback", "failed", "The previous application image did not pass rollback verification.")
 			advance("rollback_failed", "The new container and the rollback both failed verification.")
 			return
 		}
+		a.installEvent(job, "rollback", "succeeded", "The previous application image is healthy again.")
 		advance("rolled_back", "The new container failed verification. The previous version is healthy again.")
 	}
 }
@@ -363,7 +396,7 @@ func writeAtomicJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if err := json.NewEncoder(file).Encode(value); err != nil {
 		_ = file.Close()
 		return err
@@ -382,7 +415,7 @@ func writeAtomicJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	defer directory.Close()
+	defer func() { _ = directory.Close() }()
 	return directory.Sync()
 }
 

@@ -46,6 +46,8 @@ func systemUpdateContext(ctx context.Context) (context.Context, context.CancelFu
 
 type systemUpdateService interface {
 	CheckUpdate(ctx context.Context, force bool) (*service.UpdateInfo, error)
+	ListUpdateEvents(context.Context) (service.UpdateEventHistory, error)
+	ListUpdateAttempts(context.Context, service.UpdateAttemptQuery) (service.UpdateAttemptHistory, error)
 	PerformUpdate(ctx context.Context) error
 	Rollback() error
 	ListRollbackVersions(ctx context.Context) ([]service.RollbackVersion, error)
@@ -91,6 +93,47 @@ func (h *SystemHandler) CheckUpdates(c *gin.Context) {
 		return
 	}
 	response.Success(c, info)
+}
+
+func (h *SystemHandler) ListUpdateEvents(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if c.Query("view") == "attempts" {
+		query := service.UpdateAttemptQuery{Version: c.Query("version"), Scope: c.Query("scope"), Outcome: c.Query("outcome"), Cursor: c.Query("cursor")}
+		if value := c.Query("limit"); value != "" {
+			limit, err := strconv.Atoi(value)
+			if err != nil || limit < 1 || limit > 30 {
+				response.ErrorFrom(c, service.ErrUpdateAttemptQuery)
+				return
+			}
+			query.Limit = limit
+		}
+		for _, bound := range []struct {
+			name   string
+			target **time.Time
+		}{{"from", &query.From}, {"to", &query.To}} {
+			if value := c.Query(bound.name); value != "" {
+				date, err := time.Parse(time.RFC3339, value)
+				if err != nil {
+					response.ErrorFrom(c, service.ErrUpdateAttemptQuery)
+					return
+				}
+				*bound.target = &date
+			}
+		}
+		history, err := h.updateSvc.ListUpdateAttempts(c.Request.Context(), query)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		response.Success(c, history)
+		return
+	}
+	history, err := h.updateSvc.ListUpdateEvents(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, history)
 }
 
 // PerformUpdate downloads and applies the update

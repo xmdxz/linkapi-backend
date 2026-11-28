@@ -112,6 +112,26 @@ func TestAgentValidatesReviewedTargetAndResumes(t *testing.T) {
 	if docker.pulled != 1 || len(docker.switched) != 1 || docker.switched[0] != release.Image {
 		t.Fatalf("unexpected deployment: pulls=%d switches=%v", docker.pulled, docker.switched)
 	}
+	historyAgent, err := newAgent(a.cfg, docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = request(t, historyAgent, http.MethodGet, "/events", nil, http.StatusOK)
+	var events []Event
+	if err := json.Unmarshal(res.Body.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	stages := make(map[string]int)
+	for _, event := range events {
+		if event.OperationID == "first" && event.Status == "succeeded" {
+			stages[event.Stage]++
+		}
+	}
+	for _, stage := range []string{"approval", "preflight", "retain_previous", "pull", "revalidate", "switch", "health"} {
+		if stages[stage] != 1 {
+			t.Errorf("expected one successful %s event after restart, got %d", stage, stages[stage])
+		}
+	}
 }
 
 func TestAgentOnlyRollsBackWithExplicitCompatibility(t *testing.T) {

@@ -34,7 +34,8 @@ type releaseDiscovery struct {
 	token  string
 }
 
-func DiscoverReleases(ctx context.Context, cfg HostConfig, token string) {
+func (a *Agent) DiscoverReleases(ctx context.Context, token string) {
+	cfg := a.cfg
 	discovery := releaseDiscovery{
 		base:  "https://api.github.com/repos/" + cfg.ReleaseSource,
 		token: strings.TrimSpace(token),
@@ -56,10 +57,22 @@ func DiscoverReleases(ctx context.Context, cfg HostConfig, token string) {
 	for ctx.Err() == nil {
 		checkCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		err := discovery.refresh(checkCtx, cfg)
+		if err == nil {
+			if release, readErr := a.readRelease(); readErr == nil {
+				a.recordEvents(Event{ID: "install:discovered:" + release.Target(), Source: "install", Version: release.Version,
+					OperationID: release.Version, Stage: "discovery", Status: "succeeded", Message: "The site discovered a published manifest with a pinned image.",
+					URL: release.MilestoneURL(), OccurredAt: time.Now().UTC()})
+			}
+		}
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			log.Printf("custom release discovery: %s", err)
 		}
+		auditCtx, stopAudit := context.WithTimeout(ctx, time.Minute)
+		if err := discovery.workflowHistory(auditCtx, cfg.ReleaseSource, a.recordEvents); err != nil && ctx.Err() == nil {
+			log.Print("could not refresh GitHub Actions release history")
+		}
+		stopAudit()
 		select {
 		case <-ctx.Done():
 			return
@@ -149,7 +162,7 @@ func (d releaseDiscovery) get(ctx context.Context, path, accept string, decode f
 	if err != nil {
 		return false, errors.New("GitHub release request failed")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return false, fmt.Errorf("GitHub release API returned HTTP %d", resp.StatusCode)
 	}

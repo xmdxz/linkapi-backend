@@ -44,9 +44,11 @@ func ProvidePricingService(cfg *config.Config, remoteClient PricingRemoteClient)
 }
 
 // ProvideUpdateService creates UpdateService with BuildInfo
-func ProvideUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, buildInfo BuildInfo, cfg *config.Config) *UpdateService {
+func ProvideUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, buildInfo BuildInfo, cfg *config.Config, updateEvents UpdateEventRepository) *UpdateService {
 	updater := NewUpdateService(cache, githubClient, buildInfo.Version, buildInfo.BuildType)
 	updater.configureCustomUpdate(cfg.Update.ComposeSocket)
+	updater.updateEvents = updateEvents
+	updater.startUpdateEventSync()
 	return updater
 }
 

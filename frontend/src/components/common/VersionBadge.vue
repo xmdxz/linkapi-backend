@@ -6,7 +6,7 @@
         @click="toggleDropdown"
         class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
         :class="[
-          upstreamConflict
+          updateBlocked
             ? 'bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950 dark:text-red-200'
             : hasUpdate
               ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
@@ -20,7 +20,7 @@
           class="h-3 w-12 animate-pulse rounded bg-gray-200 font-medium dark:bg-dark-600"
         ></span>
         <!-- Update indicator -->
-        <Icon v-if="upstreamConflict" name="exclamationCircle" size="xs" aria-hidden="true" />
+        <Icon v-if="updateBlocked" name="exclamationCircle" size="xs" aria-hidden="true" />
         <span v-else-if="hasUpdate" class="relative flex h-2 w-2">
           <span
             class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"
@@ -34,8 +34,8 @@
         <div
           v-if="dropdownOpen"
           ref="dropdownRef"
-          class="absolute left-0 z-50 mt-2 overflow-hidden whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
-          :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
+          class="absolute left-0 z-50 mt-2 max-h-[calc(100dvh-5rem)] max-w-[calc(100vw-5rem)] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
+          :class="updateMode || (rollbackPanelOpen && isReleaseBuild) ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
           <div
@@ -92,7 +92,7 @@
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!hasUpdate && !upstreamCheck && !updaterWarning && !composeBusy"
+                    v-if="!hasUpdate && !upstreamCheck && !updateBlocked && !updaterWarning && !composeBusy"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
@@ -112,7 +112,7 @@
                   {{
                     updaterWarning || (hasUpdate
                       ? t('version.latestVersion') + ': v' + latestVersion
-                      : t(upstreamCheck ? 'version.upstream.noImage' : 'version.upToDate'))
+                      : t(updateBlocked || upstreamCheck ? 'version.upstream.noImage' : 'version.upToDate'))
                   }}
                 </p>
               </div>
@@ -125,17 +125,18 @@
               </p>
 
               <div
-                v-if="upstreamCheck"
+                v-if="updateBlocking || upstreamCheck"
                 role="status"
                 class="mb-3 border-l-4 px-3 py-2 text-sm"
-                :class="upstreamConflict
+                :class="updateBlocked
                   ? 'border-red-500 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100'
                   : 'border-gray-300 bg-gray-50 text-gray-800 dark:border-dark-500 dark:bg-dark-900 dark:text-dark-200'"
               >
                 <p class="font-semibold">{{ versionStatusTitle }}</p>
-                <p class="mt-1 text-xs">
+                <p v-if="!updateBlocking" class="mt-1 text-xs">
                   {{ t(upstreamConflict ? 'version.upstream.resolve' : 'version.upstream.verify') }}
                 </p>
+                <p v-else-if="updateBlocking.message" class="mt-1 break-words text-xs" lang="en">{{ updateBlocking.message }}</p>
               </div>
 
               <div
@@ -663,6 +664,12 @@
               </div>
             </template>
           </div>
+          <CurrentVersionHistory
+            :version="appStore.currentVersion"
+            :version-loading="loading"
+            :refresh-key="eventRefreshKey"
+            @navigate="openUpdateHistory"
+          />
         </div>
       </transition>
     </template>
@@ -689,7 +696,9 @@ import {
 } from '@/api/admin/system'
 import { useClipboard } from '@/composables/useClipboard'
 import { reloadOnRunningVersion } from '@/utils/reloadOnRunningVersion'
+import { normalizeUpdateVersion } from '@/utils/updateHistory'
 import Icon from '@/components/icons/Icon.vue'
+import CurrentVersionHistory from './CurrentVersionHistory.vue'
 
 const GITHUB_REPO = 'Wei-Shaw/sub2api'
 // Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
@@ -711,7 +720,7 @@ const dropdownRef = ref<HTMLElement | null>(null)
 
 // Use store's cached version state
 const loading = computed(() => appStore.versionLoading)
-const currentVersion = computed(() => appStore.currentVersion || props.version || '')
+const currentVersion = computed(() => normalizeUpdateVersion(appStore.currentVersion || props.version || ''))
 const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
@@ -720,7 +729,15 @@ const updateMode = computed(() => appStore.updateMode)
 const updaterWarning = computed(() => appStore.updateWarning)
 const upstreamCheck = computed(() => appStore.upstreamCheck)
 const upstreamConflict = computed(() => upstreamCheck.value?.result === 'conflict')
+const updateBlocking = computed(() => appStore.updateBlocking)
+const updateBlocked = computed(() => !!updateBlocking.value || upstreamConflict.value)
+const eventRefreshKey = ref(0)
 const versionStatusTitle = computed(() => {
+  if (updateBlocking.value) {
+    return t(updateBlocking.value.source === 'install' ? 'version.history.installBlocked' : 'version.history.releaseBlocked', {
+      version: updateBlocking.value.version
+    })
+  }
   const upstream = upstreamCheck.value
   if (upstream) {
     return t(upstreamConflict.value ? 'version.upstream.conflict' : 'version.upstream.pending', {
@@ -796,7 +813,7 @@ const isReleaseBuild = computed(() => updateMode.value === 'compose' || buildTyp
 
 function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value
-  if (dropdownOpen.value && updateMode.value && !composeBusy.value) {
+  if (dropdownOpen.value && (updateMode.value || !appStore.currentVersion) && !composeBusy.value) {
     void refreshVersion()
   }
 }
@@ -805,8 +822,16 @@ function closeDropdown() {
   dropdownOpen.value = false
 }
 
+function openUpdateHistory(event: MouseEvent) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+  closeDropdown()
+  appStore.setMobileOpen(false)
+}
+
 async function refreshVersion(force = true) {
-  if (!isAdmin.value || composeBusy.value) return
+  if (!isAdmin.value) return
+  if (force && dropdownOpen.value) eventRefreshKey.value++
+  if (composeBusy.value) return
 
   // Reset update states when refreshing
   updateError.value = ''
@@ -893,6 +918,7 @@ function followComposeUpdate(operation: ComposeUpdateOperation, startError?: str
         stopComposePolling()
         appStore.clearVersionCache()
         await appStore.fetchVersion(true)
+        eventRefreshKey.value++
         return
       } else {
         composeOperation.value = status
