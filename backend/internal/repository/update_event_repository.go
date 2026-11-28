@@ -70,7 +70,8 @@ WITH attempts AS (
             WHEN bool_or(status = 'failed') THEN 'failed'
             WHEN bool_or(status = 'succeeded' AND (
                 (source = 'release' AND stage IN ('workflow', 'branch_ci')) OR
-                (source = 'install' AND stage IN ('discovery', 'health')) OR source = 'upstream'
+                (source = 'install' AND stage IN ('discovery', 'health')) OR
+                (source = 'upstream' AND stage IN ('merge_preflight', 'upstream_sync'))
             )) THEN CASE WHEN bool_or(status = 'warning') THEN 'warning' ELSE 'succeeded' END
             WHEN bool_or(source = 'release' AND stage = 'branch_ci' AND status = 'warning') THEN 'warning'
             WHEN bool_or(status = 'running' OR (source = 'install' AND stage <> 'discovery' AND status = 'succeeded')) THEN 'running'
@@ -82,7 +83,7 @@ WITH attempts AS (
         SELECT *, regexp_replace(version, '^v', '') AS ltrim_version
         FROM management_update_events
         WHERE operation_id <> '' AND ($1 = '' OR version IN ($1, 'v' || $1))
-            AND (($2 = 'branch' AND source = 'release' AND version = '') OR ($2 = 'versions' AND version <> ''))
+            AND (($2 = 'branch' AND source = 'release' AND version = '') OR ($2 = 'versions' AND (version <> '' OR source = 'upstream')))
     ) scoped
     GROUP BY source, ltrim_version, operation_id
 ), page AS (

@@ -61,12 +61,15 @@ func (a *Agent) recordEvents(incoming ...Event) {
 		}
 		return cmp.Compare(left.ID, right.ID)
 	})
-	installCount, advisoryCount := 0, 0
+	installCount, advisoryCount, upstreamSyncCount := 0, 0, 0
 	next = slices.DeleteFunc(next, func(event Event) bool {
 		switch {
 		case event.Source == "install":
 			installCount++
 			return installCount > 24
+		case event.Source == "upstream" && event.Version == "" && event.Stage == "upstream_sync":
+			upstreamSyncCount++
+			return upstreamSyncCount > 10
 		case event.Source == "upstream" || event.Version == "":
 			advisoryCount++
 			return advisoryCount > 16
@@ -137,6 +140,22 @@ func (a *Agent) blockingEvent(current string, offered *Release, operation *Opera
 			for _, stage := range a.events {
 				if stage.OperationID == event.OperationID && stage.Status == "failed" && stage.Stage != "workflow" {
 					return &stage
+				}
+			}
+			return &event
+		}
+	}
+	for _, event := range a.events {
+		if event.Source != "upstream" || event.Stage != "upstream_sync" {
+			continue
+		}
+		switch event.Status {
+		case "succeeded":
+			return nil
+		case "failed":
+			for _, step := range a.events {
+				if step.OperationID == event.OperationID && step.Status == "failed" && (step.Stage == "upstream_prepare" || step.Stage == "upstream_push") {
+					return &step
 				}
 			}
 			return &event

@@ -14,6 +14,10 @@ permissions:
 jobs:
   milestone:
     runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -21,13 +25,13 @@ jobs:
           persist-credentials: false
       - name: Verify the milestone tag and upstream baseline
         run: bash deploy/check-custom-release-tag.sh "$GITHUB_REF_NAME"
-
-  test:
-    needs: milestone
-    uses: ./.github/workflows/backend-ci.yml
+      - name: Require successful branch CI for the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash deploy/check-custom-release-ci.sh "$(git rev-parse HEAD)"
 
   package:
-    needs: test
+    needs: milestone
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:

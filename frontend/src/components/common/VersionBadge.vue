@@ -137,6 +137,7 @@
                   {{ t(upstreamConflict ? 'version.upstream.resolve' : 'version.upstream.verify') }}
                 </p>
                 <p v-else-if="updateBlocking.message" class="mt-1 break-words text-xs" lang="en">{{ updateBlocking.message }}</p>
+                <a v-if="blockingLink" :href="blockingLink" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block text-xs underline">{{ t('version.history.sourceLink') }}</a>
               </div>
 
               <div
@@ -147,7 +148,7 @@
                 <p class="font-medium">
                   {{ t('version.compose.' + composeOperation.phase, { version: composeOperation.version }) }}
                 </p>
-                <p v-if="composeOperation.message && !composeBusy" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <p v-if="composeOperation.message && !composeBusy && composeOperation.phase !== 'succeeded'" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   {{ composeOperation.message }}
                 </p>
               </div>
@@ -697,6 +698,7 @@ import {
 import { useClipboard } from '@/composables/useClipboard'
 import { reloadOnRunningVersion } from '@/utils/reloadOnRunningVersion'
 import { normalizeUpdateVersion } from '@/utils/updateHistory'
+import { sanitizeUrl } from '@/utils/url'
 import Icon from '@/components/icons/Icon.vue'
 import CurrentVersionHistory from './CurrentVersionHistory.vue'
 
@@ -730,10 +732,12 @@ const updaterWarning = computed(() => appStore.updateWarning)
 const upstreamCheck = computed(() => appStore.upstreamCheck)
 const upstreamConflict = computed(() => upstreamCheck.value?.result === 'conflict')
 const updateBlocking = computed(() => appStore.updateBlocking)
+const blockingLink = computed(() => sanitizeUrl(updateBlocking.value?.url || ''))
 const updateBlocked = computed(() => !!updateBlocking.value || upstreamConflict.value)
 const eventRefreshKey = ref(0)
 const versionStatusTitle = computed(() => {
   if (updateBlocking.value) {
+    if (updateBlocking.value.source === 'upstream') return t('version.history.upstreamBlocked')
     return t(updateBlocking.value.source === 'install' ? 'version.history.installBlocked' : 'version.history.releaseBlocked', {
       version: updateBlocking.value.version
     })

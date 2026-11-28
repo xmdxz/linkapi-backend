@@ -5,30 +5,38 @@ on:
   schedule:
     - cron: '29 2 * * *'
 
+concurrency:
+  group: official-sub2api-sync
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           ref: custom
           fetch-depth: 0
           persist-credentials: false
-      - name: Check official release and simulate the merge
-        shell: bash
+      - name: Prepare official release merge and annotated milestone
+        id: prepare
+        run: bash deploy/prepare-official-release.sh
+      - name: Push the merge and milestone atomically
+        if: steps.prepare.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.LINKAPI_UPSTREAM_PUSH_TOKEN }}
+          BASE: ${{ steps.prepare.outputs.base }}
+          TAG: ${{ steps.prepare.outputs.tag }}
         run: |
-          python3 deploy/check-upstream-release.py --output official-release-check.json
-          tag="$(jq -r .version official-release-check.json)"
-          result="$(jq -r .result official-release-check.json)"
-          case "$result" in
-            included) printf 'Official release `%s` is included in this branch.\n' "$tag" ;;
-            clean) printf 'Official release `%s` merges cleanly. Integrate and validate it before tagging a custom release.\n' "$tag" ;;
-            conflict) printf 'Official release `%s` conflicts with custom. Resolve and validate before tagging a custom release.\n' "$tag" ;;
-          esac >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: official-release-check
-          path: official-release-check.json
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::Configure LINKAPI_UPSTREAM_PUSH_TOKEN to enable automatic upstream releases.'
+            exit 1
+          fi
+          git merge-base --is-ancestor "$BASE" HEAD
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --atomic \
+            --force-with-lease="refs/heads/custom:$BASE" origin HEAD:refs/heads/custom "refs/tags/$TAG:refs/tags/$TAG"
+          printf 'Pushed `%s` to `custom` with tag `%s`. Release waits for branch CI for this exact commit.\n' "$(git rev-parse HEAD)" "$TAG" >> "$GITHUB_STEP_SUMMARY"

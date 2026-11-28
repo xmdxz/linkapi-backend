@@ -49,7 +49,7 @@
 
       <section v-for="group in groups" :key="group.version" class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800">
         <h2 class="break-all border-b border-gray-200 bg-gray-50 px-4 py-2.5 text-base font-semibold tabular-nums text-gray-900 dark:border-dark-700 dark:bg-dark-900 dark:text-white">
-          {{ group.version || t(activeScope === 'branch' ? 'version.history.branchCI' : 'version.history.unknownVersion') }}
+          {{ group.version || t(activeScope === 'branch' ? 'version.history.branchCI' : 'version.history.stage.upstream_sync') }}
         </h2>
         <div class="divide-y divide-gray-200 dark:divide-dark-700">
           <details v-for="attempt in group.attempts" :key="updateAttemptKey(attempt)" class="group" @toggle="trackExpanded(attempt, $event)">

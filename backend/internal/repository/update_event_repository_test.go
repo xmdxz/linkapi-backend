@@ -86,4 +86,12 @@ func TestUpdateEventRepositoryPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, branch, 1)
 	require.Equal(t, "warning", branch[0].Outcome)
+	upstreamFailure := composeupdate.Event{ID: "actions:4:1:failed", Source: "upstream", OperationID: "actions:4:1",
+		Stage: "upstream_sync", Status: "failed", Message: "Upstream sync failed", OccurredAt: start.Add(4 * time.Hour)}
+	require.NoError(t, repo.SaveUpdateEvents(ctx, []composeupdate.Event{upstreamFailure}))
+	attempts, err = repo.ListUpdateAttempts(ctx, service.UpdateAttemptQuery{Scope: "versions", Outcome: "failed", Limit: 12})
+	require.NoError(t, err)
+	require.Len(t, attempts, 2)
+	require.Equal(t, []composeupdate.Event{upstreamFailure}, attempts[0].Events)
+	require.Empty(t, attempts[0].Version)
 }

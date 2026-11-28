@@ -39,8 +39,8 @@ const props = defineProps<{ events: UpdateEvent[] }>()
 const { t, te, locale } = useI18n()
 
 const phases = {
-  checks: ['approval', 'preflight', 'milestone', 'merge_preflight', 'tag_validation', 'test', 'frontend', 'shell', 'golangci_lint', 'release_helpers', 'unit_tests', 'integration_tests', 'package', 'image_build', 'container_verification'],
-  publish: ['publish', 'ghcr_push', 'release_publish'],
+  checks: ['approval', 'preflight', 'milestone', 'merge_preflight', 'upstream_sync', 'upstream_prepare', 'tag_validation', 'branch_ci_gate', 'test', 'frontend', 'shell', 'golangci_lint', 'release_helpers', 'unit_tests', 'integration_tests', 'package', 'image_build', 'container_verification'],
+  publish: ['publish', 'upstream_push', 'ghcr_push', 'release_publish'],
   deploy: ['discovery', 'retain_previous', 'pull', 'revalidate', 'switch'],
   verify: ['health'],
   rollback: ['rollback'],
