@@ -1,0 +1,111 @@
+name: Custom Docker release
+
+on:
+  push:
+    tags: ['v*-c.*']
+
+concurrency:
+  group: custom-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  milestone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the milestone tag and upstream baseline
+        run: bash deploy/check-custom-release-tag.sh "$GITHUB_REF_NAME"
+
+  test:
+    needs: milestone
+    uses: ./.github/workflows/backend-ci.yml
+
+  package:
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and verify the release image
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/arm64
+        run: |
+          bash deploy/check-custom-release-tag.sh "$GITHUB_REF_NAME"
+          export LINKAPI_IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export LINKAPI_SOURCE_URL="https://github.com/${GITHUB_REPOSITORY}"
+          version="${GITHUB_REF_NAME#v}"
+          image="$LINKAPI_IMAGE_REPOSITORY:$version"
+          deploy/build-custom-image.sh "$version"
+          deploy/verify-custom-image.sh "$image" "$version"
+          docker image save "$image" | gzip -1 > "$RUNNER_TEMP/release-image.tar.gz"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: custom-release-image
+          path: ${{ runner.temp }}/release-image.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: custom-release-image
+          path: ${{ runner.temp }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the pinned image and GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          bash deploy/check-custom-release-tag.sh "$GITHUB_REF_NAME" "$notes"
+          tag_id="$(git rev-parse "refs/tags/$GITHUB_REF_NAME")"
+          actual_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)"
+          [[ "$tag_id" == "$actual_tag" ]]
+          releases="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name')"
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$releases"; then
+            echo 'A GitHub Release already exists for this milestone. Do not overwrite a published version.' >&2
+            exit 1
+          fi
+
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${GITHUB_REF_NAME#v}"
+          baseline="${GITHUB_REF_NAME%-c.*}"
+          commit="$(git rev-parse HEAD)"
+          image="$repo:$version"
+          docker image load --input "$RUNNER_TEMP/release-image.tar.gz"
+          [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.linkapi.upstream.version"}}' "$image") == "linux/arm64 $version $commit $baseline" ]]
+          docker push "$image"
+          image_ref="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" |
+            awk -v prefix="$repo@sha256:" 'index($0, prefix) == 1 && !found++ { print }')"
+          [[ "$image_ref" == "$repo@sha256:"* && "${image_ref##*:}" =~ ^[a-f0-9]{64}$ ]]
+          manifest="$RUNNER_TEMP/release.arm64.json"
+          jq -n --arg version "$version" --arg baseline "$baseline" --arg commit "$commit" \
+            --arg image "$image_ref" --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile notes "$notes" \
+            '{version:$version,upstream_version:$baseline,commit:$commit,image:$image,published_at:$published,notes:$notes}' > "$manifest"
+          gh release create "$GITHUB_REF_NAME" "$manifest" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes" --latest=false
+          printf 'Published `%s` at `%s`. No environment was switched.\n' "$GITHUB_REF_NAME" "$image_ref" >> "$GITHUB_STEP_SUMMARY"

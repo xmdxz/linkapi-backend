@@ -3,7 +3,6 @@ set -euo pipefail
 
 image=${1:?image reference required}
 version=${2:?expected version required}
-root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 prefix="linkapi-candidate-${BASHPID}-${RANDOM}"
 docker_cli=(docker)
 if [[ ${LINKAPI_DOCKER_SUDO:-0} == 1 ]]; then
@@ -17,9 +16,9 @@ cleanup() {
 trap cleanup EXIT
 
 run_docker network create "$prefix" >/dev/null
-run_docker run -d --name "$prefix-pg" --network "$prefix" --network-alias postgres -p 127.0.0.1::5432 \
+run_docker run -d --name "$prefix-pg" --network "$prefix" --network-alias postgres \
   -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine >/dev/null
-run_docker run -d --name "$prefix-redis" --network "$prefix" --network-alias redis -p 127.0.0.1::6379 \
+run_docker run -d --name "$prefix-redis" --network "$prefix" --network-alias redis \
   redis:8-alpine >/dev/null
 
 ready=false
@@ -50,12 +49,3 @@ for (( attempt=1; attempt<=180; attempt++ )); do
 done
 [[ $ready == true ]]
 printf 'Candidate container is healthy at version %s.\n' "$version"
-run_docker stop "$prefix-app" >/dev/null
-
-run_docker exec "$prefix-pg" createdb -U postgres seedance_test
-pg_address="$(run_docker port "$prefix-pg" 5432/tcp)"
-redis_address="$(run_docker port "$prefix-redis" 6379/tcp)"
-cd "$root/backend"
-SUB2API_SEEDANCE_TEST_POSTGRES="postgres://postgres@$pg_address/seedance_test?sslmode=disable" \
-SUB2API_SEEDANCE_TEST_REDIS="$redis_address" \
-GIN_MODE=release go test -tags integration ./internal/server/routes -run '^TestSeedanceVideoIsolation$' -count=1

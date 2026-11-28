@@ -64,6 +64,14 @@ func run(path string) error {
 	defer listener.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+	var discoveryDone chan struct{}
+	if cfg.ReleaseSource != "" {
+		discoveryDone = make(chan struct{})
+		go func() {
+			defer close(discoveryDone)
+			composeupdate.DiscoverReleases(ctx, cfg, os.Getenv("LINKAPI_RELEASE_TOKEN"))
+		}()
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -85,6 +93,9 @@ func run(path string) error {
 		cancel()
 	}
 	<-done
+	if discoveryDone != nil {
+		<-discoveryDone
+	}
 	return err
 }
 

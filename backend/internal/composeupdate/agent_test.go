@@ -175,3 +175,37 @@ func TestManifestRequiresPinnedPrivateRelease(t *testing.T) {
 		t.Fatal("custom versions must sort by official baseline then numeric revision")
 	}
 }
+
+func TestMilestoneVersionOrdering(t *testing.T) {
+	for _, versions := range [][2]string{
+		{"0.2.26-c.1.0", "0.2.26-custom.100601"},
+		{"0.2.26-c.1.10", "0.2.26-c.1.9"},
+		{"0.2.26-c.2.0", "0.2.26-c.1.999"},
+		{"0.2.27-c.1.0", "0.2.26-c.2.0"},
+	} {
+		if !newerVersion(versions[0], versions[1]) || newerVersion(versions[1], versions[0]) ||
+			newerVersion(versions[0], versions[0]) {
+			t.Errorf("incorrect ordering for %q and %q", versions[0], versions[1])
+		}
+	}
+}
+
+func TestChangingReleaseRepositoryRequiresNoActiveUpdate(t *testing.T) {
+	agent, docker, release := testAgent(t)
+	request(t, agent, http.MethodPost, "/update",
+		StartRequest{OperationID: "prior", Current: docker.previous.Version, Target: release.Target()}, http.StatusAccepted)
+	config := agent.cfg
+	config.ImageRepository = "ghcr.io/example/new-channel"
+	config.ReleaseSource = "example/new-channel"
+	if _, err := newAgent(config, docker); err == nil {
+		t.Fatal("changed repository with an active update")
+	}
+	agent.runPending(context.Background())
+	restarted, err := newAgent(config, docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.state == nil || restarted.state.Phase != "succeeded" {
+		t.Fatal("expected to retain the completed update history")
+	}
+}

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 || ! $1 =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})-custom\.([1-9][0-9]{0,8})$ ]]; then
-  printf '%s\n' 'Usage: deploy/build-custom-image.sh BASE-custom.N' >&2
+number='(0|[1-9][0-9]{0,8})'
+if [[ $# != 1 || ! $1 =~ ^($number\.$number\.$number)-(c\.$number\.$number|custom\.[1-9][0-9]{0,8})$ ]]; then
+  printf '%s\n' 'Usage: deploy/build-custom-image.sh BASE-c.M.N' >&2
   exit 2
 fi
 
 version=$1
-baseline="v${version%-custom.*}"
+baseline="v${version%%-*}"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 commit="$(git -C "$root" rev-parse HEAD)"
 if ! git -C "$root" merge-base --is-ancestor "refs/tags/${baseline}" "$commit"; then

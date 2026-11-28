@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,6 +20,7 @@ type HostConfig struct {
 	SocketGID         int      `json:"socket_gid"`
 	StateDir          string   `json:"state_dir"`
 	ManifestPath      string   `json:"manifest_path"`
+	ReleaseSource     string   `json:"release_source,omitempty"`
 	UpstreamCheckPath string   `json:"upstream_check_path,omitempty"`
 	ImageRepository   string   `json:"image_repository"`
 	ProjectDir        string   `json:"project_dir"`
@@ -40,6 +42,10 @@ func (c HostConfig) Validate() error {
 	}
 	if c.UpstreamCheckPath != "" {
 		paths = append(paths, c.UpstreamCheckPath)
+	}
+	if c.ReleaseSource != "" && (!githubRepositoryPattern.MatchString(c.ReleaseSource) ||
+		c.ImageRepository != "ghcr.io/"+strings.ToLower(c.ReleaseSource)) {
+		return errors.New("release_source requires the matching GitHub Container Registry image repository")
 	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
@@ -100,7 +106,11 @@ func newAgent(cfg HostConfig, docker deployment) (*Agent, error) {
 		if err := DecodeJSON(file, &saved); err != nil {
 			return nil, errors.New("could not read updater operation state")
 		}
-		if err := saved.Release.Validate(cfg.ImageRepository); err != nil {
+		repository := cfg.ImageRepository
+		if !saved.Active() {
+			repository, _, _ = strings.Cut(saved.Release.Image, "@sha256:")
+		}
+		if err := saved.Release.Validate(repository); err != nil {
 			return nil, err
 		}
 		if !saved.Request.Valid() || saved.Request.OperationID != saved.ID ||
@@ -125,7 +135,11 @@ func (a *Agent) Handler() http.Handler {
 }
 
 func (a *Agent) readRelease() (Release, error) {
-	file, err := os.Open(a.cfg.ManifestPath)
+	return readManifest(a.cfg.ManifestPath, a.cfg.ImageRepository)
+}
+
+func readManifest(path, repository string) (Release, error) {
+	file, err := os.Open(path)
 	if err != nil {
 		return Release{}, err
 	}
@@ -134,7 +148,7 @@ func (a *Agent) readRelease() (Release, error) {
 	if err := DecodeJSON(file, &release); err != nil {
 		return Release{}, err
 	}
-	return release, release.Validate(a.cfg.ImageRepository)
+	return release, release.Validate(repository)
 }
 
 func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +163,7 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	release, err := a.readRelease()
 	current := r.URL.Query().Get("version")
 	switch {
+	case a.cfg.ReleaseSource != "" && errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		result.Warning = "The custom release manifest is unavailable or invalid."
 	case newerVersion(release.Version, current):

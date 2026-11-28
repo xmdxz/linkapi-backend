@@ -5,6 +5,7 @@ Requires=docker.service
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/linkapi-updater/release-discovery.env
 ExecStart=/usr/local/sbin/linkapi-compose-updater -config /etc/linkapi-updater/config.json
 Restart=on-failure
 RestartSec=5

@@ -2,6 +2,8 @@ name: Check official Sub2API releases
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '29 2 * * *'
 
 permissions:
   contents: read
@@ -12,6 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: custom
           fetch-depth: 0
           persist-credentials: false
       - name: Check official release and simulate the merge
@@ -22,8 +25,8 @@ jobs:
           result="$(jq -r .result official-release-check.json)"
           case "$result" in
             included) printf 'Official release `%s` is included in this branch.\n' "$tag" ;;
-            clean) printf 'Official release `%s` merges cleanly. Validate and package a release branch.\n' "$tag" ;;
-            conflict) printf 'Official release `%s` conflicts with custom. Resolve the merge on a release branch before packaging.\n' "$tag" ;;
+            clean) printf 'Official release `%s` merges cleanly. Integrate and validate it before tagging a custom release.\n' "$tag" ;;
+            conflict) printf 'Official release `%s` conflicts with custom. Resolve and validate before tagging a custom release.\n' "$tag" ;;
           esac >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:

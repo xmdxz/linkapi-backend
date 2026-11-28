@@ -30,13 +30,13 @@ func (a *Agent) upstreamCheck(current string, offered *Release, now time.Time) *
 		return nil
 	}
 	switch report.Result {
-	case "included", "clean", "conflict":
+	case "clean", "conflict":
 	default:
 		return nil
 	}
 	baseline, ok := strings.CutPrefix(report.Version, "v")
 	parts := versionPattern.FindStringSubmatch(baseline)
-	if !ok || parts == nil || parts[4] != "" || !newerVersion(baseline, current) {
+	if !ok || parts == nil || parts[4] != "" || parts[5] != "" || !newerVersion(baseline, current) {
 		return nil
 	}
 	if offered != nil && !newerVersion(baseline, offered.Version) {

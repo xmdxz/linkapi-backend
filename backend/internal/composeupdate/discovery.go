@@ -1,0 +1,160 @@
+package composeupdate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
+const releaseAssetName = "release.arm64.json"
+
+type githubMilestone struct {
+	Tag        string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"assets"`
+}
+
+type releaseDiscovery struct {
+	client *http.Client
+	base   string
+	token  string
+}
+
+func DiscoverReleases(ctx context.Context, cfg HostConfig, token string) {
+	discovery := releaseDiscovery{
+		base:  "https://api.github.com/repos/" + cfg.ReleaseSource,
+		token: strings.TrimSpace(token),
+		client: &http.Client{
+			Timeout: 15 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.User != nil {
+					return errors.New("invalid GitHub asset redirect")
+				}
+				if req.URL.Host != "api.github.com" {
+					req.Header.Del("Authorization")
+				}
+				return nil
+			},
+		},
+	}
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		checkCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		err := discovery.refresh(checkCtx, cfg)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("custom release discovery: %s", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (d releaseDiscovery) refresh(ctx context.Context, cfg HostConfig) error {
+	var bestVersion string
+	var bestAsset int64
+	for page := 1; ; page++ {
+		if page > 20 {
+			return errors.New("release listing exceeds the discovery limit")
+		}
+		var entries []githubMilestone
+		more, err := d.get(ctx, fmt.Sprintf("/releases?per_page=100&page=%d", page), "application/vnd.github+json", func(body io.Reader) error {
+			decoder := json.NewDecoder(io.LimitReader(body, 16<<20))
+			if err := decoder.Decode(&entries); err != nil {
+				return err
+			}
+			if entries == nil || decoder.Decode(new(any)) != io.EOF {
+				return errors.New("expected a single release list")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			version, tagged := strings.CutPrefix(entry.Tag, "v")
+			if entry.Draft || entry.Prerelease || !tagged || !milestoneVersion(version) ||
+				(bestVersion != "" && !newerVersion(version, bestVersion)) {
+				continue
+			}
+			for _, asset := range entry.Assets {
+				if asset.Name == releaseAssetName && asset.ID > 0 {
+					bestVersion, bestAsset = version, asset.ID
+					break
+				}
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	current, err := readManifest(cfg.ManifestPath, cfg.ImageRepository)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("the local manifest could not be validated")
+	}
+	if err == nil && milestoneVersion(current.Version) &&
+		(bestAsset == 0 || newerVersion(current.Version, bestVersion)) {
+		if err := os.Remove(cfg.ManifestPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.New("could not withdraw the unpublished milestone manifest")
+		}
+		current = Release{}
+	}
+	if bestAsset == 0 || (current.Version != "" && !newerVersion(bestVersion, current.Version)) {
+		return nil
+	}
+	var next Release
+	_, err = d.get(ctx, fmt.Sprintf("/releases/assets/%d", bestAsset), "application/octet-stream", func(body io.Reader) error {
+		return DecodeJSON(body, &next)
+	})
+	if err != nil {
+		return err
+	}
+	if next.Version != bestVersion || next.RollbackFrom != "" || next.Validate(cfg.ImageRepository) != nil {
+		return errors.New("invalid milestone manifest")
+	}
+	if err := writeAtomicJSON(cfg.ManifestPath, next); err != nil {
+		return errors.New("could not record the milestone manifest")
+	}
+	return nil
+}
+
+func (d releaseDiscovery) get(ctx context.Context, path, accept string, decode func(io.Reader) error) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base+path, nil)
+	if err != nil {
+		return false, errors.New("could not create GitHub release request")
+	}
+	req.Header.Set("Accept", accept)
+	if d.token != "" {
+		req.Header.Set("Authorization", "Bearer "+d.token)
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return false, errors.New("GitHub release request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("GitHub release API returned HTTP %d", resp.StatusCode)
+	}
+	if err := decode(resp.Body); err != nil {
+		return false, errors.New("invalid GitHub release response")
+	}
+	return strings.Contains(resp.Header.Get("Link"), `rel="next"`), nil
+}

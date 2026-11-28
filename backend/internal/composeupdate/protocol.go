@@ -16,8 +16,10 @@ import (
 
 const maxJSON = 64 * 1024
 
+const versionNumber = `(0|[1-9][0-9]{0,8})`
+
 var (
-	versionPattern     = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-custom\.([1-9][0-9]{0,8}))?$`)
+	versionPattern     = regexp.MustCompile(`^` + versionNumber + `\.` + versionNumber + `\.` + versionNumber + `(?:-custom\.([1-9][0-9]{0,8})|-c\.` + versionNumber + `\.` + versionNumber + `)?$`)
 	imageRepoPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.:-]*/[a-z0-9]+(?:[._/-][a-z0-9]+)*$`)
 	shaPattern         = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	commitPattern      = regexp.MustCompile(`^[a-f0-9]{40}$`)
@@ -44,15 +46,18 @@ type Release struct {
 
 func (r Release) Validate(repository string) error {
 	parts := versionPattern.FindStringSubmatch(r.Version)
-	if len(parts) == 0 || parts[4] == "" || r.Baseline != "v"+strings.Join(parts[1:4], ".") {
-		return errors.New("release version must be BASE-custom.N with a matching upstream version")
+	if len(parts) == 0 || (parts[4] == "" && parts[5] == "") || r.Baseline != "v"+strings.Join(parts[1:4], ".") {
+		return errors.New("release version must be BASE-c.M.N or legacy BASE-custom.N with a matching upstream version")
 	}
 	image, digest, ok := strings.Cut(r.Image, "@sha256:")
 	if !ok || image != repository || !imageRepoPattern.MatchString(repository) || !shaPattern.MatchString(digest) {
 		return errors.New("release image must pin a digest in the configured image repository")
 	}
-	if !commitPattern.MatchString(r.Commit) || r.PublishedAt.IsZero() || len(r.Notes) > 8192 {
+	if !commitPattern.MatchString(r.Commit) || r.PublishedAt.IsZero() {
 		return errors.New("release requires a full Git commit and publication time")
+	}
+	if len(r.Notes) > 8192 || (parts[5] != "" && strings.TrimSpace(r.Notes) == "") {
+		return errors.New("milestone releases require notes of at most 8192 bytes")
 	}
 	if r.RollbackFrom != "" && !newerVersion(r.Version, r.RollbackFrom) {
 		return errors.New("rollback_from must name an older version")
@@ -66,19 +71,43 @@ func (r Release) Target() string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (r Release) MilestoneURL() string {
+	image, _, pinned := strings.Cut(r.Image, "@sha256:")
+	repository, ghcr := strings.CutPrefix(image, "ghcr.io/")
+	if !pinned || !ghcr || !githubRepositoryPattern.MatchString(repository) || !milestoneVersion(r.Version) {
+		return ""
+	}
+	return "https://github.com/" + repository + "/releases/tag/v" + r.Version
+}
+
 func newerVersion(candidate, current string) bool {
 	left, right := versionPattern.FindStringSubmatch(candidate), versionPattern.FindStringSubmatch(current)
 	if left == nil || right == nil {
 		return false
 	}
-	for i := 1; i < len(left); i++ {
-		l, _ := strconv.Atoi(left[i])
-		r, _ := strconv.Atoi(right[i])
-		if l != r {
-			return l > r
+	for _, index := range []int{1, 2, 3} {
+		leftNumber, _ := strconv.Atoi(left[index])
+		rightNumber, _ := strconv.Atoi(right[index])
+		if leftNumber != rightNumber {
+			return leftNumber > rightNumber
+		}
+	}
+	if (left[5] != "") != (right[5] != "") {
+		return left[5] != ""
+	}
+	for _, index := range []int{4, 5, 6} {
+		leftNumber, _ := strconv.Atoi(left[index])
+		rightNumber, _ := strconv.Atoi(right[index])
+		if leftNumber != rightNumber {
+			return leftNumber > rightNumber
 		}
 	}
 	return false
+}
+
+func milestoneVersion(version string) bool {
+	parts := versionPattern.FindStringSubmatch(version)
+	return parts != nil && parts[5] != ""
 }
 
 type StartRequest struct {

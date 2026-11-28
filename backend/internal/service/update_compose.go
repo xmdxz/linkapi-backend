@@ -56,6 +56,7 @@ func (s *UpdateService) checkCustomUpdate(ctx context.Context) *UpdateInfo {
 		info.ReleaseInfo = &ReleaseInfo{
 			Name: check.Release.Version, Body: check.Release.Notes,
 			PublishedAt: check.Release.PublishedAt.Format(time.RFC3339),
+			HTMLURL:     check.Release.MilestoneURL(),
 		}
 	}
 	return info

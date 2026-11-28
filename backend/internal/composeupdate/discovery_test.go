@@ -1,0 +1,93 @@
+package composeupdate
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestDiscoverMilestoneWithoutInstalling(t *testing.T) {
+	agent, docker, release := testAgent(t)
+	agent.cfg.ReleaseSource = "example/linkapi-backend"
+	docker.previous.Version = "0.2.26-custom.100601"
+	release.Version, release.Baseline, release.Notes = "0.2.26-c.1.10", "v0.2.26", "Milestone notes"
+	var withdrawn, networkFailure bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected discovery request: %s %s", r.Method, r.URL)
+		}
+		if networkFailure {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch r.URL.Path {
+		case "/releases":
+			if withdrawn {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			if r.URL.Query().Get("page") == "1" {
+				w.Header().Set("Link", `<https://api.github.com/ignored>; rel="next"`)
+				_, _ = w.Write([]byte(`[
+					{"tag_name":"v0.2.27-c.1.1","draft":true,"assets":[{"id":7,"name":"release.arm64.json"}]},
+					{"tag_name":"v0.2.28-c.1.1","prerelease":true,"assets":[{"id":8,"name":"release.arm64.json"}]},
+					{"tag_name":"v0.2.29-c.1.1","assets":[]},
+					{"tag_name":"v0.2.26-c.1.9","assets":[{"id":9,"name":"release.arm64.json"}]}
+				]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.26-c.1.10","assets":[{"id":10,"name":"release.arm64.json"}]}]`))
+		case "/releases/assets/10":
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				t.Error("asset request must ask for the manifest, not asset metadata")
+			}
+			_ = json.NewEncoder(w).Encode(release)
+		default:
+			t.Errorf("unexpected discovery path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	discovery := releaseDiscovery{client: server.Client(), base: server.URL, token: "test-token"}
+	refresh := func() error { return discovery.refresh(context.Background(), agent.cfg) }
+	check := func() Check {
+		t.Helper()
+		var result Check
+		res := request(t, agent, http.MethodGet, "/check?version="+docker.previous.Version, nil, http.StatusOK)
+		if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	validImage := release.Image
+	release.Image = "ghcr.io/other/linkapi-backend@sha256:" + strings.Repeat("d", 64)
+	if err := refresh(); err == nil || check().Release != nil {
+		t.Fatal("an image outside the configured repository was discovered")
+	}
+	release.Image = validImage
+	if err := refresh(); err != nil {
+		t.Fatal(err)
+	}
+	result := check()
+	if result.Release == nil || result.Release.Version != release.Version || result.Operation != nil || docker.pulled != 0 || len(docker.switched) != 0 {
+		t.Fatalf("discovery must offer the milestone without switching: %+v", result)
+	}
+	if result.Release.MilestoneURL() != "https://github.com/example/linkapi-backend/releases/tag/v0.2.26-c.1.10" {
+		t.Fatal("missing milestone release link")
+	}
+	networkFailure = true
+	if err := refresh(); err == nil || check().Release == nil {
+		t.Fatal("temporary GitHub failures must keep the last discovered release")
+	}
+	networkFailure, withdrawn = false, true
+	if err := refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(agent.cfg.ManifestPath); !os.IsNotExist(err) || check().Release != nil {
+		t.Fatal("an unpublished milestone must no longer be offered")
+	}
+}
