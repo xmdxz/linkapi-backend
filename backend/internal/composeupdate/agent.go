@@ -79,8 +79,13 @@ type journal struct {
 }
 
 type Agent struct {
-	cfg    HostConfig
-	docker deployment
+	cfg             HostConfig
+	docker          deployment
+	discovery       *releaseDiscovery
+	discoveryMu     sync.Mutex
+	discoveryActive *discoveryAttempt
+	discoveryAt     time.Time
+	discoveryErr    error
 
 	mu       sync.Mutex
 	state    *journal
@@ -157,6 +162,10 @@ func readManifest(path, repository string) (Release, error) {
 
 func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	var result Check
+	query := r.URL.Query()
+	if err := a.refreshDiscoveredRelease(r.Context(), query.Get("force") == "true"); err != nil {
+		result.Warning = "Could not check GitHub for a new release. Showing the last known result."
+	}
 	a.mu.Lock()
 	if a.state != nil {
 		current := a.state.Operation
@@ -165,7 +174,7 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	release, err := a.readRelease()
-	current := r.URL.Query().Get("version")
+	current := query.Get("version")
 	switch {
 	case a.cfg.ReleaseSource != "" && errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -173,7 +182,7 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	case newerVersion(release.Version, current):
 		result.Release = &release
 	}
-	schema := r.URL.Query().Get("status_schema")
+	schema := query.Get("status_schema")
 	if schema == "2" || schema == "3" {
 		result.Upstream = a.upstreamCheck(current, result.Release, time.Now())
 	}

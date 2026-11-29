@@ -143,7 +143,7 @@ type GitHubAsset struct {
 // CheckUpdate checks for available updates
 func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInfo, error) {
 	if s.customBuild {
-		return s.checkCustomUpdate(ctx), nil
+		return s.checkCustomUpdate(ctx, force), nil
 	}
 	// Try cache first
 	if !force {

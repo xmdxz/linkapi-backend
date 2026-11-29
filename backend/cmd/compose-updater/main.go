@@ -66,10 +66,11 @@ func run(path string) error {
 	defer cancel()
 	var discoveryDone chan struct{}
 	if cfg.ReleaseSource != "" {
+		agent.ConfigureReleaseDiscovery(os.Getenv("LINKAPI_RELEASE_TOKEN"))
 		discoveryDone = make(chan struct{})
 		go func() {
 			defer close(discoveryDone)
-			agent.DiscoverReleases(ctx, os.Getenv("LINKAPI_RELEASE_TOKEN"))
+			agent.DiscoverReleases(ctx)
 		}()
 	}
 	done := make(chan struct{})
@@ -80,7 +81,7 @@ func run(path string) error {
 
 	server := &http.Server{
 		Handler: agent.Handler(), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
-		WriteTimeout: 5 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 4096,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 4096,
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.Serve(listener) }()

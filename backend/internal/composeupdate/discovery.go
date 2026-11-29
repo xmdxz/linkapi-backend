@@ -16,7 +16,11 @@ import (
 
 var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
-const releaseAssetName = "release.arm64.json"
+const (
+	releaseAssetName  = "release.arm64.json"
+	discoveryCacheTTL = time.Minute
+	discoveryTimeout  = 12 * time.Second
+)
 
 type githubMilestone struct {
 	Tag        string `json:"tag_name"`
@@ -34,10 +38,17 @@ type releaseDiscovery struct {
 	token  string
 }
 
-func (a *Agent) DiscoverReleases(ctx context.Context, token string) {
-	cfg := a.cfg
-	discovery := releaseDiscovery{
-		base:  "https://api.github.com/repos/" + cfg.ReleaseSource,
+type discoveryAttempt struct {
+	done chan struct{}
+	err  error
+}
+
+func (a *Agent) ConfigureReleaseDiscovery(token string) {
+	if a.cfg.ReleaseSource == "" {
+		return
+	}
+	a.discovery = &releaseDiscovery{
+		base:  "https://api.github.com/repos/" + a.cfg.ReleaseSource,
 		token: strings.TrimSpace(token),
 		client: &http.Client{
 			Timeout: 15 * time.Second,
@@ -52,24 +63,63 @@ func (a *Agent) DiscoverReleases(ctx context.Context, token string) {
 			},
 		},
 	}
+}
+
+func (a *Agent) refreshDiscoveredRelease(ctx context.Context, force bool) error {
+	if a.discovery == nil {
+		return nil
+	}
+	a.discoveryMu.Lock()
+	if active := a.discoveryActive; active != nil {
+		a.discoveryMu.Unlock()
+		select {
+		case <-active.done:
+			return active.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if !force && time.Since(a.discoveryAt) < discoveryCacheTTL {
+		err := a.discoveryErr
+		a.discoveryMu.Unlock()
+		return err
+	}
+	active := &discoveryAttempt{done: make(chan struct{})}
+	a.discoveryActive = active
+	a.discoveryMu.Unlock()
+
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discoveryTimeout)
+	defer cancel()
+	err := a.discovery.refresh(checkCtx, a.cfg)
+	if err == nil {
+		if release, readErr := a.readRelease(); readErr == nil {
+			a.recordEvents(Event{ID: "install:discovered:" + release.Target(), Source: "install", Version: release.Version,
+				OperationID: release.Version, Stage: "discovery", Status: "succeeded", Message: "The site discovered a published manifest with a pinned image.",
+				URL: release.MilestoneURL(), OccurredAt: time.Now().UTC()})
+		}
+	}
+	a.discoveryMu.Lock()
+	a.discoveryAt, a.discoveryErr = time.Now(), err
+	a.discoveryActive = nil
+	active.err = err
+	close(active.done)
+	a.discoveryMu.Unlock()
+	return err
+}
+
+func (a *Agent) DiscoverReleases(ctx context.Context) {
+	if a.discovery == nil {
+		return
+	}
 	ticker := time.NewTicker(15 * time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		checkCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		err := discovery.refresh(checkCtx, cfg)
-		if err == nil {
-			if release, readErr := a.readRelease(); readErr == nil {
-				a.recordEvents(Event{ID: "install:discovered:" + release.Target(), Source: "install", Version: release.Version,
-					OperationID: release.Version, Stage: "discovery", Status: "succeeded", Message: "The site discovered a published manifest with a pinned image.",
-					URL: release.MilestoneURL(), OccurredAt: time.Now().UTC()})
-			}
-		}
-		cancel()
+		err := a.refreshDiscoveredRelease(ctx, false)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("custom release discovery: %s", err)
 		}
 		auditCtx, stopAudit := context.WithTimeout(ctx, time.Minute)
-		if err := discovery.workflowHistory(auditCtx, cfg.ReleaseSource, a.recordEvents); err != nil && ctx.Err() == nil {
+		if err := a.discovery.workflowHistory(auditCtx, a.cfg.ReleaseSource, a.recordEvents); err != nil && ctx.Err() == nil {
 			log.Print("could not refresh GitHub Actions release history")
 		}
 		stopAudit()

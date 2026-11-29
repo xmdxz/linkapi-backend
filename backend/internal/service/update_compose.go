@@ -32,7 +32,7 @@ func (s *UpdateService) UpdateMode() string {
 	}
 }
 
-func (s *UpdateService) checkCustomUpdate(ctx context.Context) *UpdateInfo {
+func (s *UpdateService) checkCustomUpdate(ctx context.Context, force bool) *UpdateInfo {
 	info := &UpdateInfo{
 		CurrentVersion: s.currentVersion, LatestVersion: s.currentVersion,
 		BuildType: s.buildType, UpdateMode: s.UpdateMode(),
@@ -41,7 +41,7 @@ func (s *UpdateService) checkCustomUpdate(ctx context.Context) *UpdateInfo {
 		info.Warning = "The host updater is not configured."
 		return info
 	}
-	check, err := s.composeUpdater.Check(ctx, s.currentVersion)
+	check, err := s.composeUpdater.Check(ctx, s.currentVersion, force)
 	if err != nil {
 		info.Warning = "The host updater is temporarily unavailable."
 		return info

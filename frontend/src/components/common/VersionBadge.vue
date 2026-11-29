@@ -818,7 +818,7 @@ const isReleaseBuild = computed(() => updateMode.value === 'compose' || buildTyp
 function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value
   if (dropdownOpen.value && (updateMode.value || !appStore.currentVersion) && !composeBusy.value) {
-    void refreshVersion()
+    void refreshVersion(!updateMode.value)
   }
 }
 

@@ -38,9 +38,15 @@ func (e *ClientError) Error() string {
 	return fmt.Sprintf("compose updater returned HTTP %d (%s)", e.Status, e.Code)
 }
 
-func (c *Client) Check(ctx context.Context, version string) (Check, error) {
+func (c *Client) Check(ctx context.Context, version string, force bool) (Check, error) {
 	var result Check
-	err := c.request(ctx, http.MethodGet, "/check?status_schema=3&version="+url.QueryEscape(version), nil, &result)
+	path := "/check?status_schema=3&version=" + url.QueryEscape(version)
+	if force {
+		path += "&force=true"
+	}
+	checkClient := *c.http
+	checkClient.Timeout = discoveryTimeout + 2*time.Second
+	err := (&Client{http: &checkClient}).request(ctx, http.MethodGet, path, nil, &result)
 	return result, err
 }
 

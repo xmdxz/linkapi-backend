@@ -248,7 +248,7 @@ export const useAppStore = defineStore('app', () => {
    */
   async function fetchVersion(force = false): Promise<VersionInfo | null> {
     // Return cached data if available and not forcing refresh
-    if (versionLoaded.value && !force) {
+    if (versionLoaded.value && !force && updateMode.value !== 'compose') {
       return {
         current_version: currentVersion.value,
         latest_version: latestVersion.value,

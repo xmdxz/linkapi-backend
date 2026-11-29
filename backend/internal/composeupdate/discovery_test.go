@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestDiscoverMilestoneWithoutInstalling(t *testing.T) {
@@ -89,5 +91,64 @@ func TestDiscoverMilestoneWithoutInstalling(t *testing.T) {
 	}
 	if _, err := os.Stat(agent.cfg.ManifestPath); !os.IsNotExist(err) || check().Release != nil {
 		t.Fatal("an unpublished milestone must no longer be offered")
+	}
+}
+
+func TestCheckRefreshesDiscoveryWithCacheAndForce(t *testing.T) {
+	agent, docker, release := testAgent(t)
+	agent.cfg.ReleaseSource = "example/linkapi-backend"
+	release.Version, release.Baseline, release.Notes = "0.2.26-c.1.0", "v0.2.26", "Milestone notes"
+	var calls atomic.Int32
+	var unavailable atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			calls.Add(1)
+			if unavailable.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.26-c.1.0","assets":[{"id":1,"name":"release.arm64.json"}]}]`))
+		case "/releases/assets/1":
+			_ = json.NewEncoder(w).Encode(release)
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	agent.discovery = &releaseDiscovery{client: server.Client(), base: server.URL}
+	check := func(force bool) Check {
+		t.Helper()
+		path := "/check?version=0.2.25"
+		if force {
+			path += "&force=true"
+		}
+		var result Check
+		res := request(t, agent, http.MethodGet, path, nil, http.StatusOK)
+		if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Release == nil || result.Release.Version != release.Version {
+			t.Fatalf("expected last known release: %+v", result)
+		}
+		return result
+	}
+	check(false)
+	check(false)
+	if calls.Load() != 1 {
+		t.Fatalf("ordinary checks should share the discovery cache: %d calls", calls.Load())
+	}
+	agent.discoveryAt = time.Now().Add(-discoveryCacheTTL)
+	check(false)
+	unavailable.Store(true)
+	if result := check(true); result.Warning == "" || calls.Load() != 3 {
+		t.Fatalf("forced check must bypass the cache and report fallback: %+v, %d calls", result, calls.Load())
+	}
+	if result := check(false); result.Warning == "" || calls.Load() != 3 {
+		t.Fatalf("a cached failure should retain the warning without retrying: %+v, %d calls", result, calls.Load())
+	}
+	if docker.pulled != 0 || len(docker.switched) != 0 {
+		t.Fatal("checking updates must not install anything")
 	}
 }
