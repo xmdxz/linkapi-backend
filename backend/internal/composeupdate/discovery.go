@@ -63,6 +63,7 @@ func (a *Agent) ConfigureReleaseDiscovery(token string) {
 			},
 		},
 	}
+	a.officialDiscovery = &releaseDiscovery{client: a.discovery.client, base: "https://api.github.com/repos/Wei-Shaw/sub2api"}
 }
 
 func (a *Agent) refreshDiscoveredRelease(ctx context.Context, force bool) error {
@@ -90,6 +91,19 @@ func (a *Agent) refreshDiscoveredRelease(ctx context.Context, force bool) error 
 
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discoveryTimeout)
 	defer cancel()
+	type officialResult struct {
+		version string
+		err     error
+	}
+	officialDone := make(chan officialResult, 1)
+	go func() {
+		if a.officialDiscovery == nil {
+			officialDone <- officialResult{}
+			return
+		}
+		version, err := a.officialDiscovery.latestOfficialRelease(checkCtx)
+		officialDone <- officialResult{version, err}
+	}()
 	err := a.discovery.refresh(checkCtx, a.cfg)
 	if err == nil {
 		if release, readErr := a.readRelease(); readErr == nil {
@@ -98,7 +112,12 @@ func (a *Agent) refreshDiscoveredRelease(ctx context.Context, force bool) error 
 				URL: release.MilestoneURL(), OccurredAt: time.Now().UTC()})
 		}
 	}
+	official := <-officialDone
 	a.discoveryMu.Lock()
+	if official.err == nil {
+		a.officialVersion = official.version
+	}
+	a.officialErr = official.err
 	a.discoveryAt, a.discoveryErr = time.Now(), err
 	a.discoveryActive = nil
 	active.err = err

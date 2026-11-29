@@ -31,7 +31,7 @@ curl -fsS https://ai-dev.xhhyxx.online/health
 
 镜像打包、宿主机代理和清单格式见 [Docker 二开镜像与一键更新](docs/COMPOSE_UPDATES.md)。
 
-1. 普通推送和 PR 只跑 CI。定时跟版检查官方正式 Release；配置 `LINKAPI_UPSTREAM_PUSH_TOKEN` 后，无冲突时自动合入 `custom` 并推送里程碑 Tag。冲突不推送，不用官方 `main` 代替发布标签。
+1. 普通推送和 PR 只跑 CI。定时跟版检查官方正式 Release；配置 GitHub Actions Secret `LINKAPI_RELEASE_TOKEN` 后，无冲突时自动合入 `custom` 并推送里程碑 Tag。宿主机代理以同名变量使用同一令牌读取二开发布及触发跟版。冲突不推送，不用官方 `main` 代替发布标签。
 2. 二开正式版本为带发布说明的 `vX.Y.Z-c.M.N`。Tag 复用同一提交在 `custom` 的推送 CI，等待成功后才构建、验收 ARM64 镜像并发布 GHCR 和同名 GitHub Release。阻断失败报红，非阻断告警不挡发版。不要移动已发布 Tag。
 3. `linkapi-dev` 自动发现可安装版本并提示黄点，管理员点击「立即更新」才安装。代理按 digest 只重建应用容器，不动 PostgreSQL 或 Redis；健康且版本一致后页面自动刷新，无需再点重启。代理本身是独立的宿主机服务，不随应用镜像更新。
 4. 不得擅自切换生产。生产首次接入二开镜像和后续发布须获授权；验收时核对在途任务、官方与二开迁移及回退兼容性，按需安排生产备份。现有官方二进制更新不能用于切换二开镜像。

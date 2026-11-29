@@ -61,6 +61,19 @@ type composeSystemUpdateService interface {
 	ComposeUpdateStatus(context.Context, string) (composeupdate.Operation, error)
 }
 
+func (h *SystemHandler) DispatchUpstream(c *gin.Context) {
+	updater, ok := h.updateSvc.(interface{ DispatchUpstream(context.Context) error })
+	if !ok {
+		response.ErrorFrom(c, service.ErrCustomUpdateOnly)
+		return
+	}
+	if err := updater.DispatchUpstream(c.Request.Context()); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"queued": true})
+}
+
 // NewSystemHandler creates a new SystemHandler
 func NewSystemHandler(updateSvc systemUpdateService, lockSvc *service.SystemOperationLockService) *SystemHandler {
 	return &SystemHandler{

@@ -79,13 +79,18 @@ type journal struct {
 }
 
 type Agent struct {
-	cfg             HostConfig
-	docker          deployment
-	discovery       *releaseDiscovery
-	discoveryMu     sync.Mutex
-	discoveryActive *discoveryAttempt
-	discoveryAt     time.Time
-	discoveryErr    error
+	cfg               HostConfig
+	docker            deployment
+	discovery         *releaseDiscovery
+	discoveryMu       sync.Mutex
+	discoveryActive   *discoveryAttempt
+	discoveryAt       time.Time
+	discoveryErr      error
+	officialVersion   string
+	officialErr       error
+	officialDiscovery *releaseDiscovery
+	dispatchMu        sync.Mutex
+	dispatchAfter     time.Time
 
 	mu       sync.Mutex
 	state    *journal
@@ -137,6 +142,7 @@ func (a *Agent) journalPath() string { return filepath.Join(a.cfg.StateDir, "ope
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /check", a.check)
+	mux.HandleFunc("POST /upstream-sync", a.dispatchUpstream)
 	mux.HandleFunc("POST /update", a.start)
 	mux.HandleFunc("GET /operations/{id}", a.status)
 	mux.HandleFunc("GET /events", a.listEvents)
@@ -184,7 +190,13 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 	}
 	schema := query.Get("status_schema")
 	if schema == "2" || schema == "3" {
-		result.Upstream = a.upstreamCheck(current, result.Release, time.Now())
+		now := time.Now()
+		result.Upstream = a.upstreamCheck(current, result.Release, now)
+		a.discoveryMu.Lock()
+		if a.officialErr != nil && result.Warning == "" {
+			result.Warning = "Could not check the latest official Sub2API release."
+		}
+		a.discoveryMu.Unlock()
 	}
 	if schema == "3" {
 		result.Blocking = a.blockingEvent(current, result.Release, result.Operation)

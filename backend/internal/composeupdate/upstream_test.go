@@ -2,7 +2,9 @@ package composeupdate
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,5 +60,25 @@ func TestCheckShowsOnlyUnresolvedNewerUpstream(t *testing.T) {
 	save()
 	if result := check(docker.previous.Version, true); result.Upstream != nil {
 		t.Fatalf("stale reports must not turn the page red: %+v", result)
+	}
+}
+
+func TestDispatchUpstreamUsesFixedWorkflowAndThrottles(t *testing.T) {
+	agent, docker, _ := testAgent(t)
+	request(t, agent, http.MethodPost, "/upstream-sync", nil, http.StatusServiceUnavailable)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != http.MethodPost || r.URL.Path != "/actions/workflows/check-upstream-release.yml/dispatches" ||
+			r.Header.Get("Authorization") != "Bearer test-release-token" || string(body) != `{"ref":"custom"}` {
+			t.Error("unexpected workflow dispatch request")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	agent.discovery = &releaseDiscovery{client: server.Client(), base: server.URL, token: "test-release-token"}
+	request(t, agent, http.MethodPost, "/upstream-sync", nil, http.StatusAccepted)
+	request(t, agent, http.MethodPost, "/upstream-sync", nil, http.StatusTooManyRequests)
+	if docker.pulled != 0 || len(docker.switched) != 0 {
+		t.Fatal("dispatch must not install an update")
 	}
 }

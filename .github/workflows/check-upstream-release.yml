@@ -28,12 +28,12 @@ jobs:
       - name: Push the merge and milestone atomically
         if: steps.prepare.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ secrets.LINKAPI_UPSTREAM_PUSH_TOKEN }}
+          GH_TOKEN: ${{ secrets.LINKAPI_RELEASE_TOKEN }}
           BASE: ${{ steps.prepare.outputs.base }}
           TAG: ${{ steps.prepare.outputs.tag }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo '::error::Configure LINKAPI_UPSTREAM_PUSH_TOKEN to enable automatic upstream releases.'
+            echo '::error::Configure LINKAPI_RELEASE_TOKEN to enable automatic upstream releases.'
             exit 1
           fi
           git merge-base --is-ancestor "$BASE" HEAD

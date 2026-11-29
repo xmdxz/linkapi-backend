@@ -25,8 +25,8 @@ export interface VersionInfo {
   blocking?: UpdateEvent
   upstream_check?: {
     version: string
-    result: 'included' | 'clean' | 'conflict'
-    custom_commit: string
+    result: 'included' | 'clean' | 'conflict' | 'available'
+    custom_commit?: string
     checked_at: string
   }
 }
@@ -111,6 +111,10 @@ export async function checkUpdates(force = false): Promise<VersionInfo> {
     params: force ? { force: 'true' } : undefined
   })
   return data
+}
+
+export async function dispatchUpstreamSync(): Promise<void> {
+  await apiClient.post('/admin/system/upstream-sync')
 }
 
 export interface UpdateResult {

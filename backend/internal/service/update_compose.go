@@ -21,6 +21,25 @@ func (s *UpdateService) configureCustomUpdate(socket string) {
 
 func (s *UpdateService) CurrentVersion() string { return s.currentVersion }
 
+func (s *UpdateService) DispatchUpstream(ctx context.Context) error {
+	if s.composeUpdater != nil {
+		err := s.composeUpdater.DispatchUpstream(ctx)
+		if err == nil {
+			return nil
+		}
+		var status *composeupdate.ClientError
+		if errors.As(err, &status) {
+			switch status.Code {
+			case "UPSTREAM_DISPATCH_THROTTLED":
+				return infraerrors.TooManyRequests(status.Code, "Wait before triggering another upstream sync.")
+			case "UPSTREAM_DISPATCH_FAILED":
+				return infraerrors.ServiceUnavailable(status.Code, "GitHub did not confirm the upstream workflow request.")
+			}
+		}
+	}
+	return infraerrors.ServiceUnavailable("UPSTREAM_DISPATCH_DISABLED", "The host updater is unavailable or workflow dispatch is not configured.")
+}
+
 func (s *UpdateService) UpdateMode() string {
 	switch {
 	case s.composeUpdater != nil:

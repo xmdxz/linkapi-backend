@@ -56,6 +56,12 @@ func (c *Client) Events(ctx context.Context) ([]Event, error) {
 	return result, err
 }
 
+func (c *Client) DispatchUpstream(ctx context.Context) error {
+	client := *c.http
+	client.Timeout = 10 * time.Second
+	return (&Client{http: &client}).request(ctx, http.MethodPost, "/upstream-sync", nil, &struct{}{})
+}
+
 func (c *Client) Start(ctx context.Context, input StartRequest) (Operation, error) {
 	var result Operation
 	err := c.request(ctx, http.MethodPost, "/update", &input, &result)

@@ -40,7 +40,14 @@ export default {
     upstream: {
       conflict: '官方 {version} 合并冲突',
       resolve: '需要解决与本站二开的冲突并通过验收，才能提供这个版本。',
-      pending: '官方 {version} 等待验收',
+      pending: '官方已发布 {version}，二开版尚未发布',
+      officialNotes: '查看 Sub2API 官方发布说明',
+      customNotes: '查看 LinkAPI 二开发版说明',
+      dispatch: '触发官方跟版',
+      dispatching: '正在请求跟版…',
+      dispatchConfirm: '请求 GitHub 检查并合入官方最新版？无冲突且验收通过后会发布二开镜像，但不会自动安装。',
+      dispatched: '跟版请求已提交。GitHub 验收通过后才会提供更新。',
+      dispatchFailed: '未确认跟版请求。请检查更新代理的跟版权限，或到 GitHub Actions 查看是否已启动。',
       verify: '组合镜像通过验收后，会在这里提供更新。',
       noImage: '暂无可安装的二开镜像'
     },

@@ -6,11 +6,13 @@
 
 **Check official Sub2API releases** 每天检查官方最新正式 Release，也可手动运行。只跟正式标签，不合入官方 `main`。若该基线已在 `custom` 中则跳过；否则在 GitHub runner 合并官方标签。成功后原子推送 `custom` 和带说明的二开 Tag；只更新官方基线时沿用上一里程碑的 `c.M.N`，若 `custom` 自上一里程碑还有变更则递增 `N`。合并冲突、远端分支已变化或标签已存在时，不推送任何引用；确认原因再重试，冲突解决后可按下文手动在合并提交打标签。
 
-在私有仓 **Settings → Secrets and variables → Actions** 配置 `LINKAPI_UPSTREAM_PUSH_TOKEN`。使用仅授权此私有仓的 fine-grained PAT，给 **Contents: Read and write**；如果跟版包含 `.github/workflows/` 文件变更，还需 **Workflows: Read and write**。令牌所属账号须有权直接更新 `custom` 和创建二开 Tag（不绕过分支规则时按现有规则失败）。这里不能用内置 `GITHUB_TOKEN` 推送，因为它的 Git 推送不会再触发分支 CI 或 Tag 发版。此令牌只在推送步骤使用，不是宿主机的两个只读凭据。
+只维护一个仅授权此私有仓的 fine-grained PAT，统一命名为 `LINKAPI_RELEASE_TOKEN`。同一个值分别配置在宿主机更新代理的 `EnvironmentFile` 和私有仓 **Settings → Secrets and variables → Actions → Repository secrets**：宿主机读取二开 Release 和 Actions 记录、触发跟版，GitHub runner 用它推送合并和 Tag；两端不共享运行环境，轮换时须同步更新。权限为 **Contents: Read and write**、**Actions: Read and write**；跟版需要推送 `.github/workflows/` 变更时还需 **Workflows: Read and write**。令牌所属账号须有权更新 `custom` 和创建二开 Tag，仓库规则仍生效。不能用内置 `GITHUB_TOKEN` 代替，因为其 Git 推送不会触发后续分支 CI 或 Tag 发版。
 
 分支和 Tag 推送后，发版等这次合并的 CI 和镜像验收都通过才发布；失败不会为失败版本提供黄点，且不会自动回滚 `custom` 或移动 Tag。修复后使用新二开 Tag，若只是暂时的 CI 或发布基础设施故障，可以先重跑原有未发布的任务。宿主机仍只发现更新，安装仍须管理员点击。
 
 需要管理端显示预检状态时，安装 [检查脚本](../deploy/check-upstream-release.py)、[服务](../deploy/linkapi-upstream-check.service) 和 [定时器](../deploy/linkapi-upstream-check.timer)。服务账号需能读取本仓及私有仓 `origin/custom`；设置 `LINKAPI_SOURCE_REPO`，并将代理的 `upstream_check_path` 指向预检报告。有冲突显示红色；可干净合并但尚未发版只显示提示；网络失败不算冲突，48 小时前的报告不展示。只有可安装的二开版本才有黄色更新点。
+
+版本面板的检查按钮并行查询官方和二开 Release，只提示官方新版，不直接安装官方镜像。管理员可另行确认「触发官方跟版」，宿主机代理用 `LINKAPI_RELEASE_TOKEN` 请求 GitHub 运行同一定时工作流，不调用安装接口。也可直接从 GitHub 手动运行该工作流。
 
 ## 正式里程碑
 
@@ -38,7 +40,7 @@ git push origin refs/tags/v0.2.26-c.1.0
 | [代理配置示例](../deploy/compose-updater.config.example.json) | 指定环境的 Compose 文件、状态、镜像仓和健康检查端口 |
 | [Compose 覆盖文件](../deploy/compose-updater.override.yml) | 只将 socket 所在目录挂载给应用 |
 
-- **自动发现（当前限 ARM64）**：配置 `release_source` 和对应的 `image_repository`（例如私有仓 `xmdxz/linkapi-backend` 与 `ghcr.io/xmdxz/linkapi-backend`）。`manifest_path` 放在仅宿主机代理可写的目录，建议使用 `state_dir` 内的新文件，不复用不同镜像仓库的旧清单。私有仓读取凭据放在宿主机受限的 `/etc/linkapi-updater/release-discovery.env`，变量名为 `LINKAPI_RELEASE_TOKEN`。镜像拉取由宿主机 Docker 独立认证，确保代理运行身份拥有对应 `read:packages` 权限；两种凭据都不进容器、源码或前端。
+- **自动发现（当前限 ARM64）**：配置 `release_source` 和对应的 `image_repository`（例如私有仓 `xmdxz/linkapi-backend` 与 `ghcr.io/xmdxz/linkapi-backend`）。`manifest_path` 放在仅宿主机代理可写的目录，建议使用 `state_dir` 内的新文件，不复用不同镜像仓库的旧清单。`LINKAPI_RELEASE_TOKEN` 放在宿主机代理受限的 `EnvironmentFile`（模板为 `/etc/linkapi-updater/release-discovery.env`，`linkapi-dev` 为 `/opt/linkapi-dev/updater/release-discovery.env`）。镜像拉取由宿主机 Docker 独立认证，确保代理运行身份拥有对应 `read:packages` 权限；两种凭据都不进应用容器、源码或前端。
 - **人工登记**：不设 `release_source` 时，代理只读本地清单，便于使用专用测试镜像仓或额外做环境批准。验收后将清单原子替换到 `manifest_path`，镜像必须属于该环境配置的仓库。跨仓库切换发现模式前，确认没有更新操作在途。
 - **发现不安装**：代理启动时和随后每 15 分钟后台检查正式 Release，并同步 Actions 历史。管理员加载页面或打开版本面板时按需检查，复用一分钟内的结果；手动点击检查更新绕过缓存，不必等后台轮询。并发检查共用同一次查询。跳过草稿、预发布和没有 ARM64 清单的条目。GitHub 查询失败时保留上次已知结果并提示，确认撤回后不再提供该版本。GitHub Actions 不连接宿主机。
 - **点击才安装**：出现黄点后，管理员点击「立即更新」才授权该份清单。代理按 digest 拉取镜像，只重建该环境的 Compose `sub2api` 服务，不重建 PostgreSQL 或 Redis。换版前清单变化要重新确认。页面轮询更新操作，确认 `/health` 返回健康且版本等于目标版本后自动刷新，不需要再点击重启，也不使用固定倒计时。
@@ -55,4 +57,4 @@ git push origin refs/tags/v0.2.26-c.1.0
 
 官方自动跟版在推送 Tag 前失败也会显示红色提示，并在更新历史的「官方自动跟版」组记录失败步骤及 Actions 链接；此时可能尚无候选版本号。后一次成功的跟版检查清除该红色提示，历史保留。该提示不撤回此前已成功发布的版本。
 
-宿主机发现历史还需要私有仓读取令牌具有 **Actions: Read-only**，原有 **Contents: Read-only** 仍用于发现 Release。缺少 Actions 权限不阻断版本发现和安装，但不会取得相应 CI 记录。
+发现二开 Release 需要 **Contents** 读取权限，发现 CI 历史需要 **Actions** 读取权限。缺少 Actions 权限不阻断版本发现和安装，但无法读取相应 CI 记录或从页面触发跟版。

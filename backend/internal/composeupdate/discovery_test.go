@@ -99,9 +99,16 @@ func TestCheckRefreshesDiscoveryWithCacheAndForce(t *testing.T) {
 	agent.cfg.ReleaseSource = "example/linkapi-backend"
 	release.Version, release.Baseline, release.Notes = "0.2.26-c.1.0", "v0.2.26", "Milestone notes"
 	var calls atomic.Int32
+	var officialCalls atomic.Int32
 	var unavailable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/releases/latest":
+			officialCalls.Add(1)
+			if r.Header.Get("Authorization") != "" {
+				t.Error("the public upstream check must not send private credentials")
+			}
+			_, _ = w.Write([]byte(`{"tag_name":"v0.2.27"}`))
 		case "/releases":
 			calls.Add(1)
 			if unavailable.Load() {
@@ -118,9 +125,10 @@ func TestCheckRefreshesDiscoveryWithCacheAndForce(t *testing.T) {
 	}))
 	defer server.Close()
 	agent.discovery = &releaseDiscovery{client: server.Client(), base: server.URL}
+	agent.officialDiscovery = &releaseDiscovery{client: server.Client(), base: server.URL}
 	check := func(force bool) Check {
 		t.Helper()
-		path := "/check?version=0.2.25"
+		path := "/check?status_schema=3&version=0.2.25"
 		if force {
 			path += "&force=true"
 		}
@@ -131,6 +139,9 @@ func TestCheckRefreshesDiscoveryWithCacheAndForce(t *testing.T) {
 		}
 		if result.Release == nil || result.Release.Version != release.Version {
 			t.Fatalf("expected last known release: %+v", result)
+		}
+		if result.Upstream == nil || result.Upstream.Result != "available" || result.Upstream.Version != "v0.2.27" || result.Blocking != nil {
+			t.Fatalf("expected the separate upstream notice: %+v", result)
 		}
 		return result
 	}
@@ -145,7 +156,7 @@ func TestCheckRefreshesDiscoveryWithCacheAndForce(t *testing.T) {
 	if result := check(true); result.Warning == "" || calls.Load() != 3 {
 		t.Fatalf("forced check must bypass the cache and report fallback: %+v, %d calls", result, calls.Load())
 	}
-	if result := check(false); result.Warning == "" || calls.Load() != 3 {
+	if result := check(false); result.Warning == "" || calls.Load() != 3 || officialCalls.Load() != 3 {
 		t.Fatalf("a cached failure should retain the warning without retrying: %+v, %d calls", result, calls.Load())
 	}
 	if docker.pulled != 0 || len(docker.switched) != 0 {

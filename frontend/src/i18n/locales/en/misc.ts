@@ -40,7 +40,14 @@ export default {
     upstream: {
       conflict: 'Merge conflict for upstream {version}',
       resolve: 'Resolve the conflicts with the custom code and verify the result before offering this release.',
-      pending: 'Upstream {version} is awaiting verification',
+      pending: 'Upstream {version} is available; the custom release is not published yet',
+      officialNotes: 'View official Sub2API release notes',
+      customNotes: 'View LinkAPI release notes',
+      dispatch: 'Start upstream sync',
+      dispatching: 'Requesting upstream sync…',
+      dispatchConfirm: 'Ask GitHub to check and merge the latest official release? A verified custom image may be published, but it will not be installed automatically.',
+      dispatched: 'Upstream sync requested. The update is offered only after GitHub verification.',
+      dispatchFailed: 'The upstream sync request was not confirmed. Check the updater permissions or look for the run in GitHub Actions.',
       verify: 'The combined image will appear here after verification.',
       noImage: 'No installable custom image is available'
     },

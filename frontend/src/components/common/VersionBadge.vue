@@ -389,7 +389,7 @@
                   rel="noopener noreferrer"
                   class="flex items-center justify-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-200"
                 >
-                  {{ t('version.viewChangelog') }}
+                  {{ t(updateMode === 'compose' ? 'version.upstream.customNotes' : 'version.viewChangelog') }}
                   <Icon name="externalLink" size="xs" :stroke-width="2" />
                 </a>
               </div>
@@ -665,6 +665,15 @@
               </div>
             </template>
           </div>
+          <div v-if="updateMode === 'compose'" class="space-y-2 border-t border-gray-100 px-4 py-3 text-xs dark:border-dark-700">
+            <a :href="officialReleaseLink" target="_blank" rel="noopener noreferrer" class="block text-primary-600 hover:underline dark:text-primary-400">
+              {{ t('version.upstream.officialNotes') }}
+            </a>
+            <button v-if="upstreamCheck" type="button" class="btn btn-secondary w-full" :disabled="dispatchingUpstream || composeBusy" @click="triggerUpstreamSync">
+              {{ t(dispatchingUpstream ? 'version.upstream.dispatching' : 'version.upstream.dispatch') }}
+            </button>
+            <p v-if="upstreamDispatchMessage" role="status" class="break-words">{{ upstreamDispatchMessage }}</p>
+          </div>
           <CurrentVersionHistory
             :version="appStore.currentVersion"
             :version-loading="loading"
@@ -687,6 +696,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
 import {
+  dispatchUpstreamSync,
   performUpdate,
   getComposeUpdateStatus,
   restartService,
@@ -730,6 +740,14 @@ const buildType = computed(() => appStore.buildType)
 const updateMode = computed(() => appStore.updateMode)
 const updaterWarning = computed(() => appStore.updateWarning)
 const upstreamCheck = computed(() => appStore.upstreamCheck)
+const dispatchingUpstream = ref(false)
+const upstreamDispatchMessage = ref('')
+const officialReleaseLink = computed(() => {
+  const baseline = normalizeUpdateVersion(latestVersion.value || appStore.currentVersion || '').split('-')[0]
+  const tag = upstreamCheck.value?.version || `v${baseline}`
+  const releases = `https://github.com/${GITHUB_REPO}/releases`
+  return /^v\d+\.\d+\.\d+$/.test(tag) ? `${releases}/tag/${tag}` : releases
+})
 const upstreamConflict = computed(() => upstreamCheck.value?.result === 'conflict')
 const updateBlocking = computed(() => appStore.updateBlocking)
 const blockingLink = computed(() => sanitizeUrl(updateBlocking.value?.url || ''))
@@ -889,6 +907,20 @@ async function handleUpdate() {
     }
   } finally {
     updating.value = false
+  }
+}
+
+async function triggerUpstreamSync() {
+  if (dispatchingUpstream.value || !window.confirm(t('version.upstream.dispatchConfirm'))) return
+  dispatchingUpstream.value = true
+  upstreamDispatchMessage.value = ''
+  try {
+    await dispatchUpstreamSync()
+    upstreamDispatchMessage.value = t('version.upstream.dispatched')
+  } catch {
+    upstreamDispatchMessage.value = t('version.upstream.dispatchFailed')
+  } finally {
+    dispatchingUpstream.value = false
   }
 }
 
