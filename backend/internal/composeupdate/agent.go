@@ -189,6 +189,12 @@ func (a *Agent) check(w http.ResponseWriter, r *http.Request) {
 		result.Release = &release
 	}
 	schema := query.Get("status_schema")
+	if query.Get("release_links") == "true" && a.cfg.ReleaseSource != "" {
+		result.CustomReleaseURL = "https://github.com/" + a.cfg.ReleaseSource + "/releases"
+		if milestoneVersion(current) {
+			result.CustomReleaseURL += "/tag/v" + current
+		}
+	}
 	if schema == "2" || schema == "3" {
 		now := time.Now()
 		result.Upstream = a.upstreamCheck(current, result.Release, now)

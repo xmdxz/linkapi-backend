@@ -43,6 +43,7 @@ export const useAppStore = defineStore('app', () => {
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
   const releaseInfo = ref<ReleaseInfo | null>(null)
+  const customReleaseUrl = ref<VersionInfo['custom_release_url']>()
   const updateMode = ref<VersionInfo['update_mode']>()
   const updateTarget = ref<VersionInfo['update_target']>()
   const updateOperation = ref<VersionInfo['update_operation']>()
@@ -255,6 +256,7 @@ export const useAppStore = defineStore('app', () => {
         has_update: hasUpdate.value,
         build_type: buildType.value,
         release_info: releaseInfo.value || undefined,
+        custom_release_url: customReleaseUrl.value,
         update_mode: updateMode.value,
         update_target: updateTarget.value,
         update_operation: updateOperation.value,
@@ -278,6 +280,7 @@ export const useAppStore = defineStore('app', () => {
       hasUpdate.value = data.has_update
       buildType.value = data.build_type || 'source'
       releaseInfo.value = data.release_info || null
+      customReleaseUrl.value = data.custom_release_url
       updateMode.value = data.update_mode
       updateTarget.value = data.update_target
       updateOperation.value = data.update_operation
@@ -487,6 +490,7 @@ export const useAppStore = defineStore('app', () => {
     upstreamCheck,
     updateBlocking,
     releaseInfo,
+    customReleaseUrl,
 
     // Computed
     hasActiveToasts,

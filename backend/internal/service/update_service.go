@@ -85,18 +85,19 @@ func NewUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, versi
 
 // UpdateInfo contains update information
 type UpdateInfo struct {
-	UpdateMode      string                       `json:"update_mode,omitempty"`
-	UpdateTarget    string                       `json:"update_target,omitempty"`
-	UpdateOperation *composeupdate.Operation     `json:"update_operation,omitempty"`
-	UpstreamCheck   *composeupdate.UpstreamCheck `json:"upstream_check,omitempty"`
-	Blocking        *composeupdate.Event         `json:"blocking,omitempty"`
-	CurrentVersion  string                       `json:"current_version"`
-	LatestVersion   string                       `json:"latest_version"`
-	HasUpdate       bool                         `json:"has_update"`
-	ReleaseInfo     *ReleaseInfo                 `json:"release_info,omitempty"`
-	Cached          bool                         `json:"cached"`
-	Warning         string                       `json:"warning,omitempty"`
-	BuildType       string                       `json:"build_type"` // "source" or "release"
+	UpdateMode       string                       `json:"update_mode,omitempty"`
+	UpdateTarget     string                       `json:"update_target,omitempty"`
+	UpdateOperation  *composeupdate.Operation     `json:"update_operation,omitempty"`
+	UpstreamCheck    *composeupdate.UpstreamCheck `json:"upstream_check,omitempty"`
+	Blocking         *composeupdate.Event         `json:"blocking,omitempty"`
+	CurrentVersion   string                       `json:"current_version"`
+	LatestVersion    string                       `json:"latest_version"`
+	HasUpdate        bool                         `json:"has_update"`
+	ReleaseInfo      *ReleaseInfo                 `json:"release_info,omitempty"`
+	CustomReleaseURL string                       `json:"custom_release_url,omitempty"`
+	Cached           bool                         `json:"cached"`
+	Warning          string                       `json:"warning,omitempty"`
+	BuildType        string                       `json:"build_type"` // "source" or "release"
 }
 
 // ReleaseInfo contains GitHub release details

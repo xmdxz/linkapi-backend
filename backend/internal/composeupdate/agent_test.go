@@ -75,6 +75,30 @@ func request(t *testing.T, a *Agent, method, path string, data any, want int) *h
 	return res
 }
 
+func TestCheckIncludesCustomReleaseLinkWithoutUpdate(t *testing.T) {
+	agent, _, release := testAgent(t)
+	agent.cfg.ReleaseSource = "example/linkapi-backend"
+	release.Version = "0.1.176-c.1.2"
+	release.Notes = "Milestone notes"
+	if err := writeAtomicJSON(agent.cfg.ManifestPath, release); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		query string
+		link  string
+	}{
+		{"version=" + release.Version, ""},
+		{"release_links=true&version=" + release.Version, "https://github.com/example/linkapi-backend/releases/tag/v0.1.176-c.1.2"},
+		{"release_links=true&version=0.1.177-custom.1", "https://github.com/example/linkapi-backend/releases"},
+	} {
+		res := request(t, agent, http.MethodGet, "/check?status_schema=3&"+scenario.query, nil, http.StatusOK)
+		var result Check
+		if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil || result.Release != nil || result.CustomReleaseURL != scenario.link {
+			t.Fatalf("unexpected response for %s: %s", scenario.query, res.Body)
+		}
+	}
+}
+
 func TestAgentValidatesReviewedTargetAndResumes(t *testing.T) {
 	a, docker, release := testAgent(t)
 	res := request(t, a, http.MethodGet, "/check?version="+docker.previous.Version, nil, http.StatusOK)

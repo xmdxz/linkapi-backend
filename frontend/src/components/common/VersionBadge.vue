@@ -383,13 +383,13 @@
 
                 <!-- View release link -->
                 <a
-                  v-if="releaseInfo?.html_url && releaseInfo.html_url !== '#'"
+                  v-if="updateMode !== 'compose' && releaseInfo?.html_url && releaseInfo.html_url !== '#'"
                   :href="releaseInfo.html_url"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="flex items-center justify-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-200"
                 >
-                  {{ t(updateMode === 'compose' ? 'version.upstream.customNotes' : 'version.viewChangelog') }}
+                  {{ t('version.viewChangelog') }}
                   <Icon name="externalLink" size="xs" :stroke-width="2" />
                 </a>
               </div>
@@ -397,7 +397,7 @@
               <!-- Priority 5: Up to date - GitHub link + version rollback -->
               <div v-else class="space-y-2">
                 <a
-                  v-if="releaseInfo?.html_url && releaseInfo.html_url !== '#'"
+                  v-if="updateMode !== 'compose' && releaseInfo?.html_url && releaseInfo.html_url !== '#'"
                   :href="releaseInfo.html_url"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -666,6 +666,9 @@
             </template>
           </div>
           <div v-if="updateMode === 'compose'" class="space-y-2 border-t border-gray-100 px-4 py-3 text-xs dark:border-dark-700">
+            <a v-if="customReleaseLink" :href="customReleaseLink" target="_blank" rel="noopener noreferrer" class="block text-primary-600 hover:underline dark:text-primary-400">
+              {{ t('version.upstream.customNotes') }}
+            </a>
             <a :href="officialReleaseLink" target="_blank" rel="noopener noreferrer" class="block text-primary-600 hover:underline dark:text-primary-400">
               {{ t('version.upstream.officialNotes') }}
             </a>
@@ -742,6 +745,10 @@ const updaterWarning = computed(() => appStore.updateWarning)
 const upstreamCheck = computed(() => appStore.upstreamCheck)
 const dispatchingUpstream = ref(false)
 const upstreamDispatchMessage = ref('')
+const customReleaseLink = computed(() => {
+  const offered = hasUpdate.value ? sanitizeUrl(releaseInfo.value?.html_url ?? '') : ''
+  return offered || sanitizeUrl(appStore.customReleaseUrl ?? '')
+})
 const officialReleaseLink = computed(() => {
   const baseline = normalizeUpdateVersion(latestVersion.value || appStore.currentVersion || '').split('-')[0]
   const tag = upstreamCheck.value?.version || `v${baseline}`

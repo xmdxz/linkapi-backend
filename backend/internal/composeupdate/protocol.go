@@ -138,11 +138,12 @@ func (o Operation) Active() bool {
 }
 
 type Check struct {
-	Blocking  *Event         `json:"blocking,omitempty"`
-	Release   *Release       `json:"release,omitempty"`
-	Operation *Operation     `json:"operation,omitempty"`
-	Warning   string         `json:"warning,omitempty"`
-	Upstream  *UpstreamCheck `json:"upstream,omitempty"`
+	Blocking         *Event         `json:"blocking,omitempty"`
+	Release          *Release       `json:"release,omitempty"`
+	Operation        *Operation     `json:"operation,omitempty"`
+	Warning          string         `json:"warning,omitempty"`
+	Upstream         *UpstreamCheck `json:"upstream,omitempty"`
+	CustomReleaseURL string         `json:"custom_release_url,omitempty"`
 }
 
 func DecodeJSON(r io.Reader, out any) error {

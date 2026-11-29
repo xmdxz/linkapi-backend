@@ -40,7 +40,7 @@ func (e *ClientError) Error() string {
 
 func (c *Client) Check(ctx context.Context, version string, force bool) (Check, error) {
 	var result Check
-	path := "/check?status_schema=3&version=" + url.QueryEscape(version)
+	path := "/check?status_schema=3&release_links=true&version=" + url.QueryEscape(version)
 	if force {
 		path += "&force=true"
 	}

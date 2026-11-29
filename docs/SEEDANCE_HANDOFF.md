@@ -4,7 +4,7 @@
 
 - NewAPI 后端适配已在 `custom` 分支实现：用本站 API Key、专用分组和上游账号提交，按任务归属查询及下载，按最终用量扣费。提示词、参考素材和视频内容透传，不转码或保存素材与成品。
 - Seedance 任务状态存 Redis，账务沿用现有 PostgreSQL 表，Seedance 本身不新增 SQL 迁移。官方 Ark 和本站 NewAPI 是独立接入，不能混用上游地址、请求格式或计费字段。
-- 验收从恢复现有 `linkapi-dev` 开始，见 [AGENTS.md](../AGENTS.md)。先模拟上游验证提交、查询、扣费、重试和恢复；真实付费验证单独授权。发版沿用 [二开通用流程](COMPOSE_UPDATES.md)，生产未获授权不得切换。
+- 验收从恢复现有 `linkapi-dev` 开始，见 [AGENTS.md](../AGENTS.md)。先模拟上游验证提交、查询、扣费、重试和恢复；真实付费验证单独授权。发版沿用 [二开通用流程](COMPOSE_UPDATES.md)。Seedance 验收后，按 [首次生产切换清单](COMPOSE_UPDATES.md#首次生产切换待办) 准备上线，生产未获明确授权不得切换。
 
 ## 上游事实和实测证据
 

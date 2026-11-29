@@ -66,6 +66,7 @@ func (s *UpdateService) checkCustomUpdate(ctx context.Context, force bool) *Upda
 		return info
 	}
 	info.Warning = check.Warning
+	info.CustomReleaseURL = check.CustomReleaseURL
 	info.UpdateOperation = check.Operation
 	info.UpstreamCheck = check.Upstream
 	if check.Blocking != nil && check.Blocking.Status == "failed" {
