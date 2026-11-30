@@ -75,6 +75,22 @@ func request(t *testing.T, a *Agent, method, path string, data any, want int) *h
 	return res
 }
 
+func TestHostConfigComposeServiceName(t *testing.T) {
+	agent, _, _ := testAgent(t)
+	config := agent.cfg
+	if config.serviceName() != "sub2api" {
+		t.Fatal("existing installations must retain the original Compose service name")
+	}
+	config.ServiceName = "linkapi"
+	if err := config.Validate(); err != nil || config.serviceName() != "linkapi" {
+		t.Fatalf("invalid production Compose service: %v", err)
+	}
+	config.ServiceName = "--all"
+	if config.Validate() == nil {
+		t.Fatal("invalid Compose service name was accepted")
+	}
+}
+
 func TestCheckIncludesCustomReleaseLinkWithoutUpdate(t *testing.T) {
 	agent, _, release := testAgent(t)
 	agent.cfg.ReleaseSource = "example/linkapi-backend"

@@ -31,7 +31,7 @@ curl -fsS https://ai-dev.xhhyxx.online/health
 
 四种跟版情形、镜像打包和宿主机代理配置见 [Docker 二开发版与一键更新](docs/COMPOSE_UPDATES.md)。
 
-1. 普通推送和 PR 只跑 CI，二开自行发版须手动推送带发布说明的 `vX.Y.Z-c.M.N` Tag。GitHub 跟版每天 `02:29 UTC` 定时触发，也可在页面出现官方跟版提示时由管理员手动触发。跟版只用官方正式 Release 标签；无冲突则原子推送 `custom` 和里程碑 Tag，冲突或远端分支抢先变化时不由本次任务写入任何引用。宿主机代理与 GitHub Actions Secret 使用同一个 `LINKAPI_RELEASE_TOKEN`。
-2. 发版复用 Tag 所指提交在 `custom` 的推送 CI，成功后才构建、验收 ARM64 镜像并发布到 GHCR 和同名 GitHub Release。阻断跟版、发版或安装的失败报红，非阻断告警留在记录中；仅发现官方新版不亮黄点。不要移动已发布 Tag。
+1. `custom` 用于开发，`main` 用于生产发版。普通推送和 PR 只跑 CI，二开自行发版须推送带发布说明的 `vX.Y.Z-c.M.N` Tag。以 `main` 为默认分支时，GitHub 跟版每天 `02:29 UTC` 定时触发，也可由管理员手动触发。跟版只用官方正式 Release 标签；无冲突则原子推送 `main` 和里程碑 Tag，冲突或远端分支抢先变化时不写引用。宿主机代理与 GitHub Actions Secret 使用同一个 `LINKAPI_RELEASE_TOKEN`。
+2. 发版复用 Tag 所指提交在 `main` 的推送 CI，成功后才构建、验收 ARM64 镜像并发布到 GHCR 和同名 GitHub Release。阻断跟版、发版或安装的失败报红，非阻断告警留在记录中；仅发现官方新版不亮黄点。不要移动已发布 Tag。
 3. `linkapi-dev` 自动发现可安装版本并提示黄点，管理员点击「立即更新」才安装。代理按 digest 只重建应用容器，不动 PostgreSQL 或 Redis；健康且版本一致后页面自动刷新，无需再点重启。代理不随应用镜像更新；涉及代理接口改动，确认没有安装在途后先更新测试代理，再走应用发版和安装验收。
 4. **待办：首次生产切换并上线 Seedance 2.5。** 本轮开发已交接，`linkapi-dev` 已部署本地测试镜像。下一步按 [首次生产切换清单](docs/COMPOSE_UPDATES.md#首次生产切换待办) 锁定正式发布镜像和独立前端产物，核对验收与回退方案，并确认首发范围和切换窗口。生产发布和切换须获用户明确授权；首次切换不走站内「立即更新」。

@@ -25,6 +25,7 @@ type HostConfig struct {
 	ImageRepository   string   `json:"image_repository"`
 	ProjectDir        string   `json:"project_dir"`
 	ProjectName       string   `json:"project_name"`
+	ServiceName       string   `json:"service_name,omitempty"`
 	ComposeFiles      []string `json:"compose_files"`
 	EnvFile           string   `json:"env_file,omitempty"`
 	HealthPort        int      `json:"health_port"`
@@ -32,7 +33,7 @@ type HostConfig struct {
 
 func (c HostConfig) Validate() error {
 	if !imageRepoPattern.MatchString(c.ImageRepository) || !projectNamePattern.MatchString(c.ProjectName) ||
-		len(c.ComposeFiles) == 0 || c.HealthPort < 1 || c.HealthPort > 65535 || c.SocketGID < 0 {
+		!projectNamePattern.MatchString(c.serviceName()) || len(c.ComposeFiles) == 0 || c.HealthPort < 1 || c.HealthPort > 65535 || c.SocketGID < 0 {
 		return errors.New("configure the image repository, Compose project, socket group and health port")
 	}
 	paths := []string{c.SocketPath, c.StateDir, c.ManifestPath, c.ProjectDir}
@@ -56,6 +57,13 @@ func (c HostConfig) Validate() error {
 }
 
 func (c HostConfig) imageOverride() string { return filepath.Join(c.StateDir, "image.override.yml") }
+
+func (c HostConfig) serviceName() string {
+	if c.ServiceName == "" {
+		return "sub2api"
+	}
+	return c.ServiceName
+}
 
 type installedImage struct {
 	ID      string `json:"id"`

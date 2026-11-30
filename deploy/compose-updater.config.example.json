@@ -6,12 +6,11 @@
   "release_source": "xmdxz/linkapi-backend",
   "upstream_check_path": "/var/lib/linkapi-release-check/official-release-check.json",
   "image_repository": "ghcr.io/xmdxz/linkapi-backend",
-  "project_dir": "/opt/sub2api",
-  "project_name": "sub2api",
+  "project_dir": "/opt/linkapi",
+  "project_name": "linkapi",
+  "service_name": "linkapi",
   "compose_files": [
-    "/opt/sub2api/docker-compose.local.yml",
-    "/opt/sub2api/compose-updater.override.yml"
+    "/opt/linkapi/compose.yml"
   ],
-  "env_file": "/opt/sub2api/.env",
   "health_port": 8080
 }

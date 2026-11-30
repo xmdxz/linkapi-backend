@@ -20,6 +20,8 @@ type UpstreamCheck struct {
 	CheckedAt    time.Time `json:"checked_at"`
 }
 
+const productionBranch = "main"
+
 func (a *Agent) upstreamCheck(current string, offered *Release, now time.Time) *UpstreamCheck {
 	report := a.readUpstream(now)
 	a.discoveryMu.Lock()
@@ -75,7 +77,7 @@ func (a *Agent) dispatchUpstream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	endpoint := a.discovery.base + "/actions/workflows/check-upstream-release.yml/dispatches"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(`{"ref":"custom"}`))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(`{"ref":"`+productionBranch+`"}`))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "UPSTREAM_DISPATCH_FAILED")
 		return

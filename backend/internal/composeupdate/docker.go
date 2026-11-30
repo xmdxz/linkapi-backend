@@ -12,8 +12,6 @@ import (
 	"strings"
 )
 
-const serviceName = "sub2api"
-
 var errSwitchHealth = errors.New("running container image or version differs from the approved release")
 
 type dockerDeployment struct {
@@ -38,13 +36,13 @@ func (d dockerDeployment) compose(ctx context.Context, capture bool, args ...str
 }
 
 func (d dockerDeployment) Running(ctx context.Context) (installedImage, error) {
-	result, err := d.compose(ctx, true, "ps", "--status", "running", "-q", serviceName)
+	result, err := d.compose(ctx, true, "ps", "--status", "running", "-q", d.cfg.serviceName())
 	if err != nil {
 		return installedImage{}, err
 	}
 	ids := strings.Fields(string(result))
 	if len(ids) != 1 || !containerIDPattern.MatchString(ids[0]) {
-		return installedImage{}, errors.New("expected exactly one running sub2api container")
+		return installedImage{}, errors.New("expected exactly one running application container")
 	}
 	id := ids[0]
 	info, err := runDocker(ctx, true, "inspect", "--format", "{{.Image}}", id)
@@ -112,6 +110,7 @@ func (d dockerDeployment) Switch(ctx context.Context, ref string, want installed
 	if err != nil || strings.TrimSpace(string(imageID)) != want.ID {
 		return errors.New("recorded image is missing or changed")
 	}
+	serviceName := d.cfg.serviceName()
 	override := map[string]any{"services": map[string]any{serviceName: map[string]string{"image": ref}}}
 	if err := writeAtomicJSON(d.cfg.imageOverride(), override); err != nil {
 		return err

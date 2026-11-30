@@ -28,7 +28,7 @@ func TestWorkflowHistoryClassifiesGenericAdvisoriesAndBlockingFailures(t *testin
 			{"id":12,"name":"other-check","status":"completed","conclusion":"success","steps":[
 			{"number":1,"name":"Optional external check","status":"completed","conclusion":"failure"}]}]}`
 		case "/actions/workflows/backend-ci.yml/runs":
-			body = `{"workflow_runs":[{"id":2,"run_attempt":1,"head_branch":"custom","status":"completed","conclusion":"failure","created_at":"2026-11-28T00:00:00Z"}]}`
+			body = `{"workflow_runs":[{"id":2,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"failure","created_at":"2026-11-28T00:00:00Z"}]}`
 		case "/actions/runs/2/attempts/1/jobs":
 			body = `{"jobs":[]}`
 		case "/actions/workflows/check-upstream-release.yml/runs":
@@ -63,9 +63,9 @@ func TestUpstreamWorkflowFailureBlocksWithoutTagUntilSuccessfulCheck(t *testing.
 		switch req.URL.Path {
 		case "/actions/workflows/check-upstream-release.yml/runs":
 			body = `{"workflow_runs":[
-				{"id":5,"run_attempt":1,"head_branch":"custom","event":"schedule","status":"in_progress","created_at":"2026-11-29T00:00:00Z"},
+				{"id":5,"run_attempt":1,"head_branch":"main","event":"schedule","status":"in_progress","created_at":"2026-11-29T00:00:00Z"},
 				{"id":4,"run_attempt":1,"head_branch":"experimental","event":"workflow_dispatch","status":"completed","conclusion":"success","created_at":"2026-11-28T01:00:00Z"},
-				{"id":3,"run_attempt":1,"head_branch":"custom","event":"schedule","status":"completed","conclusion":"failure","created_at":"2026-11-28T00:00:00Z"}]}`
+				{"id":3,"run_attempt":1,"head_branch":"main","event":"schedule","status":"completed","conclusion":"failure","created_at":"2026-11-28T00:00:00Z"}]}`
 		case "/actions/runs/3/attempts/1/jobs":
 			body = `{"jobs":[{"id":31,"name":"check","status":"completed","conclusion":"failure","steps":[
 				{"number":1,"name":"Prepare official release merge and annotated milestone","status":"completed","conclusion":"success"},

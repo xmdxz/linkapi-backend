@@ -4,20 +4,20 @@
 
 各业务统一走开发、测试、验收、推送。普通分支推送和 PR 只跑 CI，不发布镜像、不产生可安装版本。实机验收复用 `linkapi-dev`（`ai-dev.xhhyxx.online`），启动步骤见 [AGENTS.md](../AGENTS.md)。CI 的集成测试和镜像冒烟使用 runner 上的隔离容器，不连接测试站或生产的数据服务。
 
-**Check official Sub2API releases** 由 GitHub Actions 每天 `02:29 UTC` 定时触发，也可手动运行。它检查官方最新正式 Release，只合入正式标签，不用官方 `main`；若正式标签对应的提交已在 `custom` 中，则不合并、不打 Tag。
+**Check official Sub2API releases** 只在私有仓 `main` 运行。将 `main` 设为默认分支后由 GitHub Actions 每天 `02:29 UTC` 定时触发，也可手动运行。它检查官方最新正式 Release，只合入正式标签，不用官方 `main`；若正式标签对应的提交已在 `main` 中，则不合并、不打 Tag。
 
 | 情况 | 处理 |
 | --- | --- |
-| ① 官方发新版本，跟版成功 | GitHub runner 合入官方标签，原子推送 `custom` 和带发布说明的里程碑 Tag。只有官方基线变化时，沿用上一里程碑的 `c.M.N`。合并成功不等于发版成功，仍需等待发版流水线通过。 |
+| ① 官方发新版本，跟版成功 | GitHub runner 合入官方标签，原子推送 `main` 和带发布说明的里程碑 Tag。只有官方基线变化时，沿用上一里程碑的 `c.M.N`。合并成功不等于发版成功，仍需等待发版流水线通过。 |
 | ② 官方发新版本，跟版冲突或失败 | 合并失败，或推送时远端分支已变化、发生标签冲突或令牌无权推送，本次任务不写入分支或 Tag。查看「发版记录」对应步骤；并发推送或临时故障可重跑，真正冲突则人工解决、测试后推送合并提交，再为该提交手动打 Tag。若官方标签已被人工合入，重跑定时工作流不会补打 Tag。 |
-| ③ 官方未发新版本，仅二开更新 | 按标准开发、测试、验收流程推送 `custom`，普通推送只跑 CI。决定发版时，在已验收的提交上手动创建并推送带说明的 `vX.Y.Z-c.M.N` Tag，官方基线不变，递增二开号。 |
-| ④ 官方与二开都有更新 | 跟版任务以检出的远端 `custom` 为基线。尚未推送的本地改动不参与；已在 `custom`、但未进入上一里程碑且不属于新官方版本的提交，会随官方基线一起发版并将 `N` 加一。若二开推送抢先更新了远端，原子推送失败，从新分支头重跑；若二开变更已经在上一里程碑发布，纯跟版沿用该后缀。冲突按 ② 处理。 |
+| ③ 官方未发新版本，仅二开更新 | 按标准开发、测试、验收流程推送 `custom`，普通推送只跑 CI。决定发版时，合入 `main` 并等待其 CI 通过，在同一个提交上手动创建并推送带说明的 `vX.Y.Z-c.M.N` Tag，官方基线不变，递增二开号。 |
+| ④ 官方与二开都有更新 | 跟版以远端 `main` 为基线，未合入 `main` 的改动不参与。已合入但未发布的二开改动随官方基线一起发版并将 `N` 加一。若远端分支抢先推进，原子推送失败，从新分支头重跑。 |
 
-只维护一个仅授权此私有仓的 fine-grained PAT，统一命名为 `LINKAPI_RELEASE_TOKEN`。同一个值分别配置在宿主机更新代理的 `EnvironmentFile` 和私有仓 **Settings → Secrets and variables → Actions → Repository secrets**：宿主机读取二开 Release 和 Actions 记录、触发跟版，GitHub runner 用它推送合并和 Tag；两端不共享运行环境，轮换时须同步更新。权限为 **Contents: Read and write**、**Actions: Read and write**；跟版需要推送 `.github/workflows/` 变更时还需 **Workflows: Read and write**。令牌所属账号须有权更新 `custom` 和创建二开 Tag，仓库规则仍生效。不能用内置 `GITHUB_TOKEN` 代替，因为其 Git 推送不会触发后续分支 CI 或 Tag 发版。
+只维护一个仅授权此私有仓的 fine-grained PAT，统一命名为 `LINKAPI_RELEASE_TOKEN`。同一个值分别配置在宿主机更新代理的 `EnvironmentFile` 和私有仓 **Settings → Secrets and variables → Actions → Repository secrets**：宿主机读取二开 Release 和 Actions 记录、触发跟版，GitHub runner 用它推送合并和 Tag；两端不共享运行环境，轮换时须同步更新。权限为 **Contents: Read and write**、**Actions: Read and write**；跟版需要推送 `.github/workflows/` 变更时还需 **Workflows: Read and write**。令牌所属账号须有权更新 `main` 和创建二开 Tag，仓库规则仍生效。不能用内置 `GITHUB_TOKEN` 代替，因为其 Git 推送不会触发后续分支 CI 或 Tag 发版。
 
-无论手动还是自动打 Tag，发版都要等同一提交的 CI 和镜像验收通过。打 Tag 后若阻断步骤失败，不会为失败版本提供黄点，也不会自动回滚 `custom` 或移动 Tag；需要改代码时用新 Tag，仅临时 CI 或发布基础设施故障可重跑原有未发布任务。
+无论手动还是自动打 Tag，发版都要等同一提交的 CI 和镜像验收通过。打 Tag 后若阻断步骤失败，不会为失败版本提供黄点，也不会自动回滚 `main` 或移动 Tag；需要改代码时用新 Tag，仅临时 CI 或发布基础设施故障可重跑原有未发布任务。
 
-宿主机 [预检定时器](../deploy/linkapi-upstream-check.timer) 默认每天 `02:40 UTC` 执行，额外随机延迟最多 10 分钟，只生成预检报告，不触发合并或发版。部署 [检查脚本](../deploy/check-upstream-release.py) 和 [服务](../deploy/linkapi-upstream-check.service) 时，服务账号需能读取本仓及私有仓 `origin/custom`；设置 `LINKAPI_SOURCE_REPO`，并将代理的 `upstream_check_path` 指向预检报告。网络失败不算冲突，48 小时前的报告不展示。
+宿主机 [预检定时器](../deploy/linkapi-upstream-check.timer) 默认每天 `02:40 UTC` 执行，额外随机延迟最多 10 分钟，只生成预检报告，不触发合并或发版。部署 [检查脚本](../deploy/check-upstream-release.py) 和 [服务](../deploy/linkapi-upstream-check.service) 时，服务账号需能读取本仓及私有仓 `origin/main`；设置 `LINKAPI_SOURCE_REPO`，并将代理的 `upstream_check_path` 指向预检报告。网络失败不算冲突，48 小时前的报告不展示。
 
 「检查更新」并行查询官方和二开 Release，只提示官方新版，不触发合并。面板有官方跟版提示时，管理员可另行确认「触发官方跟版」，宿主机代理用 `LINKAPI_RELEASE_TOKEN` 请求 GitHub 运行同一定时工作流；也可直接从 GitHub 手动运行。版本面板分别显示官方与二开发布说明。配置了 `release_source` 时，没有待安装版本仍可查看当前二开里程碑，旧测试版本则链接到二开 Release 列表；私有仓页面需登录有权限的 GitHub 账号。只有发现可安装的二开版本才提示黄点，必须点「立即更新」才会安装。
 
@@ -32,7 +32,7 @@ git tag -a v0.2.26-c.1.0 -F /path/to/release-notes.md <validated-commit>
 git push origin refs/tags/v0.2.26-c.1.0
 ```
 
-**Custom Docker release** 校验标签、发布说明和官方基线，再核对标签所指的同一个提交在 `custom` 推送触发的 CI 是否通过。普通分支及 PR 的 CI 不变；发版直接复用该提交的结果，不再重跑 CI。分支和标签可以一起推送；分支 CI 未完成时最多等待约一小时，失败或等不到成功结果就不打包。发版仍构建并启动隔离 ARM64 镜像验证健康及版本。通过后推送 GHCR，并创建同名 GitHub Release：Tag 注释是 Release 正文，`release.arm64.json` 是固定镜像 digest 的清单。应用 API 和镜像保留不带 `v` 的版本字符串，后台按原有展示规则补 `v`，与 Git Tag 一致。失败不发布可发现清单；不要复用或移动已发布标签，修正后用新编号。
+**Custom Docker release** 校验标签、发布说明和官方基线，再核对标签所指的同一个提交位于 `main` 的历史中且在 `main` 推送触发的 CI 是否通过。普通分支及 PR 的 CI 不变；发版直接复用该提交的结果，不再重跑 CI。分支和标签可以一起推送；分支 CI 未完成时最多等待约一小时，失败或等不到成功结果就不打包。发版仍构建并启动隔离 ARM64 镜像验证健康及版本。通过后推送 GHCR，并创建同名 GitHub Release：Tag 注释是 Release 正文，`release.arm64.json` 是固定镜像 digest 的清单。应用 API 和镜像保留不带 `v` 的版本字符串，后台按原有展示规则补 `v`，与 Git Tag 一致。失败不发布可发现清单；不要复用或移动已发布标签，修正后用新编号。
 
 本地可运行 `deploy/build-custom-image.sh 0.2.26-c.1.0`，再用 `deploy/verify-custom-image.sh <local-image> 0.2.26-c.1.0` 做容器冒烟测试；本地构建不会发布 Release。需要通过 `sudo -n docker` 操作 Docker 时，给两个脚本设置 `LINKAPI_DOCKER_SUDO=1`。
 
@@ -52,7 +52,7 @@ git push origin refs/tags/v0.2.26-c.1.0
 - **自动发现（当前限 ARM64）**：配置 `release_source` 和对应的 `image_repository`（例如私有仓 `xmdxz/linkapi-backend` 与 `ghcr.io/xmdxz/linkapi-backend`）。`manifest_path` 放在仅宿主机代理可写的目录，建议使用 `state_dir` 内的新文件，不复用不同镜像仓库的旧清单。`LINKAPI_RELEASE_TOKEN` 放在宿主机代理受限的 `EnvironmentFile`（模板为 `/etc/linkapi-updater/release-discovery.env`，`linkapi-dev` 为 `/opt/linkapi-dev/updater/release-discovery.env`）。镜像拉取由宿主机 Docker 独立认证，确保代理运行身份拥有对应 `read:packages` 权限；两种凭据都不进应用容器、源码或前端。
 - **人工登记**：不设 `release_source` 时，代理只读本地清单，便于使用专用测试镜像仓或额外做环境批准。验收后将清单原子替换到 `manifest_path`，镜像必须属于该环境配置的仓库。跨仓库切换发现模式前，确认没有更新操作在途。
 - **发现不安装**：代理启动时和随后每 15 分钟后台检查正式 Release，并同步 Actions 历史。管理员加载页面或打开版本面板时按需检查，复用一分钟内的结果；手动点击检查更新绕过缓存，不必等后台轮询。并发检查共用同一次查询。跳过草稿、预发布和没有 ARM64 清单的条目。GitHub 查询失败时保留上次已知结果并提示，确认撤回后不再提供该版本。GitHub Actions 不连接宿主机。
-- **点击才安装**：出现黄点后，管理员点击「立即更新」才授权该份清单。代理按 digest 拉取镜像，只重建该环境的 Compose `sub2api` 服务，不重建 PostgreSQL 或 Redis。换版前清单变化要重新确认。页面轮询更新操作，确认 `/health` 返回健康且版本等于目标版本后自动刷新，不需要再点击重启，也不使用固定倒计时。
+- **点击才安装**：出现黄点后，管理员点击「立即更新」才授权该份清单。代理按 digest 拉取镜像，只重建该环境配置的应用服务（生产为 `linkapi`，旧安装默认 `sub2api`），不重建 PostgreSQL 或 Redis。换版前清单变化要重新确认。页面轮询更新操作，确认 `/health` 返回健康且版本等于目标版本后自动刷新，不需要再点击重启，也不使用固定倒计时。
 
 把 Compose 覆盖文件放在 `compose_files` 最后，运行 `systemd-tmpfiles --create /etc/tmpfiles.d/linkapi-updater.conf` 准备目录。socket 目录的组 ID 应匹配应用容器 GID（默认 `1000`）。首次切换到支持代理的二开镜像仍走既有部署流程，确认 `/health` 返回版本，管理端可连接更新代理。生成的 `<state_dir>/image.override.yml` 优先于其他 Compose 文件；手动管理时也要把它作为最后一个 `-f` 文件。
 
@@ -74,9 +74,9 @@ git push origin refs/tags/v0.2.26-c.1.0
 
 ### 分支分工建议
 
-计划在私有仓采用 `custom` 开发、受保护的 `main` 生产发版，目前尚未切换。本地 `git commit` 不触发 GitHub Actions；开发 PR 和 `custom` 推送仍跑普通 CI，不触发发版或部署。生产变更经审查合入 `main` 后也只跑 CI，随后为通过 `main` 推送 CI 的确切提交推送正式里程碑 Tag，才触发发版；生产仍须点「立即更新」才安装。镜像与安装以 digest 为准，不以分支名或 `latest` 为准。不移动已发布 Tag；生产紧急修复和官方跟版结果都合回 `custom`。
+私有仓采用 `custom` 开发、`main` 生产发版。开发 PR、推送 `custom` 和合入 `main` 只跑普通 CI。正式 Tag 指向 `main` 上通过推送 CI 的确切提交才会发版，安装仍需管理员确认。不移动已发布 Tag，生产修复和官方跟版结果应合回 `custom`。
 
-切换默认分支前，需把正式 Tag 校验、CI 查询、官方跟版 checkout 与原子推送、宿主机预检、版本面板的手工触发与 Actions 历史过滤统一切到 `main`，并限制正式 Tag 的创建权限。分支名改了但发版校验没改，不能上线。定时工作流从 GitHub 默认分支运行；先在拟启用的分支验证新规则，再切默认分支和生产代理。若保留官方自动合并后发版，只给跟版机器身份受限的规则例外；若 `main` 必须经 PR 审查，则跟版改为开 PR，合并并通过 CI 后才打 Tag。不要同时启用两条能写正式 Tag 的跟版链路。
+当前 GitHub 套餐不支持私有仓规则集，须由有权限的维护者控制对 `main` 的操作。定时跟版仅在默认分支为 `main` 时启用；生产启动前可保留 `custom` 为默认分支，避免提前自动跟版。
 
 ### 生产主机与凭据
 
@@ -84,13 +84,13 @@ git push origin refs/tags/v0.2.26-c.1.0
 
 以官方 `v0.2.26` 而非原始镜像标签核算迁移：到 `v0.2.26-c.1.4` 仅新增两份更新记录 SQL，仍须用最终首发 Tag 和生产实际迁移记录重新核对，在隔离数据上演练并记录版本回退兼容性。需还原数据库时，写入后的恢复点、账务补偿和在途任务去重必须先有方案；不能边对外写入边把库还原到旧快照。
 
-首次切换时预拉已验收的 ARM64 digest，保留原 Compose 配置和本地 `data` 绑定，并准备、验证能还原当前官方 `v0.2.26` 的回退产物（匹配的官方固定 digest，或从当前旧镜像加实际运行二进制保全的回退镜像）；只保留原始 `0.1.176` digest 不够。暂停入口写入并处理在途任务后，沿用原项目、服务及 PostgreSQL/Redis，仅用 Compose 重建 `sub2api`（`up -d --no-deps`，新镜像覆盖文件放在最后），不另起一套部署，也不让新旧应用同时操作同一个生产库。先验后端版本和既有接口，再切独立静态前端 `frontend/dist`，最后开放获批的 Seedance 首发范围。后端内嵌前端不会替换生产 nginx 的独立静态目录。
+新生产部署使用 `/opt/linkapi/compose.yml`，项目、服务和容器都叫 `linkapi`。沿用生产配置、`/app/data` 挂载及现有 PostgreSQL/Redis 的外部网络。依赖容器、网络和数据目录保留原名；不要对原项目执行 `down`。首发用已验收的 `main` 提交本机构建 `linkapi:0.2.26-c.1.5`，若编号已用则取更高编号。维护窗口暂停写入并处理在途任务，准备已验证的官方 `v0.2.26` 回退产物及备份，停止旧应用（保留原容器），再启动新项目的 `linkapi`，不让新旧应用同时运行。验证实际迁移和既有 API 后，再切独立静态前端与开放 Seedance。
 
-生产更新代理使用独立 systemd 服务、socket、状态目录和生产 Compose 配置。可以在首次重建时挂载生产 socket，先不开放自动发现；业务验收后再启用正式 Release 发现。若仍使用同一个 GitHub 私有仓，并不存在一套自动生成的「生产 GitHub Key」：应轮换承担生产职责的 `LINKAPI_RELEASE_TOKEN`，同步更新仓库 Actions Secret 与生产代理 `EnvironmentFile`，重新核对 Contents、Actions、Workflows 权限及 `main`/Tag 规则。宿主机拉取 GHCR 的 Docker 凭据独立配置，按代理运行身份授予只读包权限；发版工作流推送 GHCR 用自身 `GITHUB_TOKEN`，不复制测试站 Docker 配置。若生产启用宿主机预检，再为该服务身份配置只读源码访问。先验生产发现及下次人工更新路径，再停用 dev 的发现、页面触发和预检；确认无其他依赖后吊销旧测试凭据。生产数据库、JWT、上游和回调的私有配置沿用生产值，不随 GitHub 令牌迁移。
+生产 `linkapi-updater.service` 使用独立 socket、状态目录及 Compose 配置。按授权沿用 dev 的 `LINKAPI_RELEASE_TOKEN` 和 GHCR 拉取凭据，宿主机凭据仅 root 可读，仓库现有 Actions Secret 不变、不轮换。不要迁入 dev 应用的数据库、Redis、JWT、上游或回调配置。生产代理在切换窗口才启动；业务验收后启用正式发现和跟版，停用 dev 的发现与预检。
 
 ### 放行检查
 
-- [ ] 确认目标提交、里程碑 Tag、发布说明及固定镜像 digest。正式 CI 和镜像验收通过后，在 `linkapi-dev` 核对同一镜像；本地测试镜像不代替正式产物。保留原部署配置和已验证能恢复生产当前实际版本的回退产物。
+- [ ] 锁定已通过 `main` CI 的提交、本地首发镜像 ID 和独立前端产物，用相同镜像完成测试站验收。保留能恢复实际生产 `v0.2.26` 的原容器、部署配置与回退产物。若首发运行 `0.2.26-c.1.5`，随后从已通过 CI 的 `main` 提交发布 `v0.2.26-c.1.6` 验证黄点；必须是更高版本，不使用 `v.1.0.0`。
 - [ ] 锁定独立生产前端的源码版本与构建产物，联调 Seedance 的账号能力、价卡、用量与下载，以及版本面板和发版记录；确认发布顺序及旧静态产物的回退方式。后端镜像内嵌的管理前端不替代独立生产前端的发布。
 - [ ] 核对生产 Compose 文件、应用服务名、持久卷、数据库、缓存和代理路由。沿用生产 PostgreSQL 和 Redis，只替换应用容器，不重建数据库、缓存或数据卷；生产凭据仅保存在受限的生产配置中，不复用测试站配置。
 - [ ] 在与生产基线一致的隔离数据库上验证官方及二开迁移、升级后的读写与回退兼容性。确认备份范围、恢复步骤和回退触发条件；如果旧应用不兼容迁移后的库，不能把换回旧镜像当作完整回退方案。

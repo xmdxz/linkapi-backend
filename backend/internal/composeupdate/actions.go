@@ -83,7 +83,7 @@ func (d releaseDiscovery) workflowHistory(ctx context.Context, repo string, reco
 			upstream := workflow == "check-upstream-release.yml"
 			version := strings.TrimPrefix(strings.TrimPrefix(run.Ref, "refs/tags/"), "v")
 			if run.ID <= 0 || run.Attempt <= 0 || (formal && (run.Event != "push" || !milestoneVersion(version))) ||
-				(upstream && (run.Ref != "custom" || (run.Event != "schedule" && run.Event != "workflow_dispatch"))) {
+				(upstream && (run.Ref != productionBranch || (run.Event != "schedule" && run.Event != "workflow_dispatch"))) {
 				continue
 			}
 			stage, source := "workflow", "release"

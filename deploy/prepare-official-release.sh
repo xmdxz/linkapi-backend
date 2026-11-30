@@ -12,7 +12,7 @@ git fetch --no-tags "$official_url" "refs/tags/$official"
 upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
 
 if git merge-base --is-ancestor "$upstream" "$base"; then
-  printf 'Official release `%s` is already included in `custom`; nothing to publish.\n' "$official" >> "$GITHUB_STEP_SUMMARY"
+  printf 'Official release `%s` is already included in `main`; nothing to publish.\n' "$official" >> "$GITHUB_STEP_SUMMARY"
   exit 0
 elif [[ $? != 1 ]]; then
   exit 1
@@ -50,7 +50,7 @@ git config user.name 'LinkAPI upstream sync'
 git config user.email 'linkapi-upstream-sync[bot]@users.noreply.github.com'
 if ! git -c core.hooksPath=/dev/null merge --no-ff --no-edit -m "Merge official Sub2API $official" "$upstream"; then
   if [[ -n $(git ls-files -u) ]]; then
-    printf 'Official release `%s` conflicts with `custom`. Resolve manually; no refs were pushed.\n' "$official" >> "$GITHUB_STEP_SUMMARY"
+    printf 'Official release `%s` conflicts with `main`. Resolve manually; no refs were pushed.\n' "$official" >> "$GITHUB_STEP_SUMMARY"
     git diff --name-only --diff-filter=U
   fi
   exit 1

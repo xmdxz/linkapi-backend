@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check an official release against custom without changing its checkout."""
+"""Check an official release against a branch without changing its checkout."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -29,15 +29,15 @@ def latest_tag():
     return tag
 
 
-def compare(source, custom_ref, tag, refresh_custom):
+def compare(source, local_ref, tag, remote_branch):
     with tempfile.TemporaryDirectory(prefix="linkapi-upstream-") as scratch:
         git(source, "clone", "--quiet", "--shared", "--no-checkout", str(source), scratch)
-        if refresh_custom:
+        if remote_branch:
             origin = git(source, "remote", "get-url", "origin").stdout.decode().strip()
-            git(scratch, "fetch", "--no-tags", origin, "refs/heads/custom")
+            git(scratch, "fetch", "--no-tags", origin, "refs/heads/" + remote_branch)
             custom = git(scratch, "rev-parse", "FETCH_HEAD^{commit}").stdout.decode().strip()
         else:
-            custom = git(source, "rev-parse", "--verify", "--end-of-options", custom_ref + "^{commit}").stdout.decode().strip()
+            custom = git(source, "rev-parse", "--verify", "--end-of-options", local_ref + "^{commit}").stdout.decode().strip()
 
         git(scratch, "fetch", "--no-tags", OFFICIAL, "refs/tags/" + tag)
         official = git(scratch, "rev-parse", "FETCH_HEAD^{commit}").stdout.decode().strip()
@@ -61,13 +61,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path.cwd())
     parser.add_argument("--custom-ref", default="HEAD")
-    parser.add_argument("--refresh-custom", action="store_true", help="fetch origin/custom in the temporary clone")
+    branches = parser.add_mutually_exclusive_group()
+    branches.add_argument("--refresh-main", action="store_const", const="main", dest="remote_branch")
+    branches.add_argument("--refresh-custom", action="store_const", const="custom", dest="remote_branch")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         source = args.source.resolve(strict=True)
         tag = latest_tag()
-        outcome, commit = compare(source, args.custom_ref, tag, args.refresh_custom)
+        outcome, commit = compare(source, args.custom_ref, tag, args.remote_branch)
         report = {
             "version": tag,
             "result": outcome,

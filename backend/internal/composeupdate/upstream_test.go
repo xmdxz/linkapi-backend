@@ -69,7 +69,7 @@ func TestDispatchUpstreamUsesFixedWorkflowAndThrottles(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || r.Method != http.MethodPost || r.URL.Path != "/actions/workflows/check-upstream-release.yml/dispatches" ||
-			r.Header.Get("Authorization") != "Bearer test-release-token" || string(body) != `{"ref":"custom"}` {
+			r.Header.Get("Authorization") != "Bearer test-release-token" || string(body) != `{"ref":"main"}` {
 			t.Error("unexpected workflow dispatch request")
 		}
 		w.WriteHeader(http.StatusNoContent)

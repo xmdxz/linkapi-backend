@@ -28,7 +28,12 @@ jobs:
       - name: Require successful branch CI for the release commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash deploy/check-custom-release-ci.sh "$(git rev-parse HEAD)"
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || {
+            echo '::error::The release commit must be reachable from main.'
+            exit 1
+          }
+          bash deploy/check-custom-release-ci.sh "$(git rev-parse HEAD)"
 
   package:
     needs: milestone

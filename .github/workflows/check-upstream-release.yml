@@ -14,12 +14,13 @@ permissions:
 
 jobs:
   check:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: custom
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare official release merge and annotated milestone
@@ -38,5 +39,5 @@ jobs:
           fi
           git merge-base --is-ancestor "$BASE" HEAD
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --atomic \
-            --force-with-lease="refs/heads/custom:$BASE" origin HEAD:refs/heads/custom "refs/tags/$TAG:refs/tags/$TAG"
-          printf 'Pushed `%s` to `custom` with tag `%s`. Release waits for branch CI for this exact commit.\n' "$(git rev-parse HEAD)" "$TAG" >> "$GITHUB_STEP_SUMMARY"
+            --force-with-lease="refs/heads/main:$BASE" origin HEAD:refs/heads/main "refs/tags/$TAG:refs/tags/$TAG"
+          printf 'Pushed `%s` to `main` with tag `%s`. Release waits for branch CI for this exact commit.\n' "$(git rev-parse HEAD)" "$TAG" >> "$GITHUB_STEP_SUMMARY"
