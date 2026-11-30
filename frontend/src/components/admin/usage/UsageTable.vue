@@ -100,11 +100,24 @@
                 {{ isLikelyModelVariant(row) ? t('usage.modelVariant') : t('usage.modelMismatch') }}
               </span>
             </div>
+            <button
+              v-if="showAdminVideoDownload && row.has_video_download"
+              type="button"
+              class="text-primary-600 hover:underline disabled:opacity-50 dark:text-primary-400"
+              :disabled="downloadingVideos.has(row.id)"
+              @click="downloadUsageVideo(row.id)"
+            >
+              {{ t('usage.downloadVideo') }}
+            </button>
+            <slot name="model-extra" :row="row" />
           </div>
         </template>
 
         <template #cell-reasoning_effort="{ row }">
-          <div v-if="hasReasoningEffortMapping(row)" data-testid="reasoning-effort-cell" class="space-y-0.5 text-xs">
+          <span v-if="isSecondBilledVideo(row)" data-testid="video-resolution-cell" class="text-sm font-medium text-gray-900 dark:text-white">
+            {{ row.video_resolution || '-' }}
+          </span>
+          <div v-else-if="hasReasoningEffortMapping(row)" data-testid="reasoning-effort-cell" class="space-y-0.5 text-xs">
             <div class="font-medium text-gray-900 dark:text-white">
               {{ formatReasoningEffort(row.reasoning_effort) }}
             </div>
@@ -160,7 +173,12 @@
 
         <template #cell-tokens="{ row }">
           <!-- 图片生成请求（仅按次计费时显示图片格式） -->
-          <div v-if="isImageUsage(row)" class="flex items-center gap-1.5">
+          <div v-if="isSecondBilledVideo(row)" data-testid="video-usage-cell" class="flex flex-wrap items-center gap-1.5 text-sm">
+            <span class="font-medium text-gray-900 dark:text-white">{{ row.video_count ? t('usage.videoCount', { count: row.video_count }) : t('usage.video') }}</span>
+            <span v-if="row.video_resolution" class="text-gray-500 dark:text-gray-400">{{ row.video_resolution }}</span>
+            <span v-if="row.video_duration_seconds != null" class="text-gray-500 dark:text-gray-400">{{ t('usage.videoDuration', { seconds: row.video_duration_seconds }) }}</span>
+          </div>
+          <div v-else-if="isImageUsage(row)" class="flex items-center gap-1.5">
             <svg class="h-4 w-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
@@ -248,7 +266,11 @@
 
         <!-- 合并首字/总耗时的健康度列：左侧色条上端随首字档、下端随总耗时档，中段(40%-60%)短渐变过渡，便于纵向扫视整体健康状况 -->
         <template #cell-latency="{ row }">
-          <div class="flex items-stretch gap-2">
+          <div v-if="isSecondBilledVideo(row)" data-testid="video-latency-cell" class="flex items-baseline gap-2 whitespace-nowrap text-xs" :title="t('usage.videoDurationHint')">
+            <span class="text-gray-500 dark:text-gray-400">{{ t('usage.latencyDuration') }}</span>
+            <span class="font-medium tabular-nums text-gray-900 dark:text-white">{{ formatDuration(row.duration_ms) }}</span>
+          </div>
+          <div v-else class="flex items-stretch gap-2">
             <span
               class="w-1 shrink-0 rounded-full"
               :class="row.first_token_ms != null
@@ -505,6 +527,12 @@
                 <span class="font-medium text-white">${{ tooltipData.total_cost?.toFixed(8) || '0.00000000' }}</span>
               </div>
             </template>
+            <template v-else-if="tooltipData && isSeedanceVideoUsage(tooltipData)">
+              <div v-for="line in videoCostLines" :key="line.label" class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ line.label }}</span>
+                <span class="font-medium text-white">{{ line.value }}</span>
+              </div>
+            </template>
             <div v-else class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.unitPrice') }}</span>
               <span class="font-medium text-sky-300">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
@@ -519,7 +547,7 @@
             </div>
           </div>
           <!-- Rate and Summary -->
-          <div class="flex items-center justify-between gap-6">
+          <div v-if="!tooltipData || !isSeedanceVideoUsage(tooltipData)" class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.serviceTier') }}</span>
             <span class="font-semibold text-cyan-300">{{ getUsageServiceTierLabel(tooltipData?.service_tier, t) }}</span>
           </div>
@@ -560,8 +588,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, type Ref } from 'vue'
+import { computed, nextTick, reactive, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { adminUsageAPI } from '@/api/admin/usage'
+import { getVideoCostDetails as getUserVideoCostDetails } from '@/api/usage'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { getTooltipPosition } from '@/utils/floatingPanel'
@@ -569,6 +599,7 @@ import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
+import { openUsageVideoDownload } from '@/utils/usageVideoDownload'
 import {
   LATENCY_BAR_CLASSES,
   LATENCY_BAR_FROM_CLASSES,
@@ -580,6 +611,7 @@ import {
 } from '@/utils/latencyHealth'
 import {
   BILLING_MODE_TOKEN,
+  BILLING_MODE_VIDEO,
   getBillingModeLabel,
   getBillingModeBadgeClass,
   isImageUsage,
@@ -613,7 +645,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
-import type { AdminUsageLog } from '@/types'
+import type { AdminUsageLog, VideoUsageCostDetails } from '@/types'
 import type { Column } from '@/components/common/types'
 
 interface Props {
@@ -625,6 +657,7 @@ interface Props {
   defaultSortOrder?: 'asc' | 'desc'
   showAccountBilling?: boolean
   showUpstreamEndpoint?: boolean
+  showAdminVideoDownload?: boolean
   /** 嵌入统一卡片内使用：去掉自身卡片外观 */
   flat?: boolean
 }
@@ -649,6 +682,22 @@ const copiedRequestId = ref<string | null>(null)
 const showAccountBilling = props.showAccountBilling
 const showUpstreamEndpoint = props.showUpstreamEndpoint
 const ipGeoBatchLoading = ref(false)
+const isSecondBilledVideo = (row: AdminUsageLog) => row.billing_mode === BILLING_MODE_VIDEO
+const isSeedanceVideoUsage = (row: AdminUsageLog) => isSecondBilledVideo(row) && row.request_id?.startsWith('video_seedance_')
+const downloadingVideos = reactive(new Set<number>())
+
+const downloadUsageVideo = async (id: number) => {
+  if (downloadingVideos.has(id)) return
+  downloadingVideos.add(id)
+  try {
+    const { download_path } = await adminUsageAPI.getVideoDownload(id)
+    openUsageVideoDownload(download_path)
+  } catch {
+    appStore.showError(t('usage.videoDownloadUnavailable'))
+  } finally {
+    downloadingVideos.delete(id)
+  }
+}
 
 const showIpGeoToolbar = computed(() => props.columns.some((col) => col.key === 'ip_address'))
 
@@ -723,6 +772,21 @@ const tooltipVisible = ref(false)
 const tooltipPosition = ref({ x: 0, y: 0 })
 const tooltipEl = ref<HTMLElement | null>(null)
 const tooltipData = ref<AdminUsageLog | null>(null)
+const videoCostDetails = ref<VideoUsageCostDetails | null>(null)
+let costHoverRevision = 0
+const videoCostLines = computed(() => {
+  const row = tooltipData.value
+  if (!row) return []
+  const details = videoCostDetails.value
+  const seconds = (value: number | string | null | undefined) => value == null ? '–' : t('usage.videoCostSeconds', { seconds: value })
+  return [
+    { label: t('usage.videoCostTier'), value: row.video_resolution || '–' },
+    { label: t('usage.videoCostPerSecond'), value: details ? t('usage.videoCostUnitPrice', { price: details.price_per_second }) : '–' },
+    { label: t('usage.videoCostBillableSeconds'), value: seconds(details?.billable_seconds) },
+    { label: t('usage.videoCostReferenceSeconds'), value: seconds(details?.reference_video_seconds) },
+    { label: t('usage.videoCostGeneratedSeconds'), value: seconds(row.video_duration_seconds) },
+  ]
+})
 
 // Tooltip state - token
 const tokenTooltipVisible = ref(false)
@@ -788,15 +852,27 @@ const placeTooltip = async (
 }
 
 // Cost tooltip functions
-const showTooltip = (event: MouseEvent, row: AdminUsageLog) => {
+const showTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
   tooltipData.value = row
+  videoCostDetails.value = null
+  const revision = ++costHoverRevision
   tooltipVisible.value = true
-  placeTooltip(rect, tooltipEl, tooltipPosition)
+  void placeTooltip(rect, tooltipEl, tooltipPosition)
+  if (!isSeedanceVideoUsage(row)) return
+  try {
+    const details = await (showAccountBilling ? adminUsageAPI.getVideoCostDetails(row.id) : getUserVideoCostDetails(row.id))
+    if (revision !== costHoverRevision) return
+    videoCostDetails.value = details
+    void placeTooltip(rect, tooltipEl, tooltipPosition)
+  } catch {
+    return
+  }
 }
 
 const hideTooltip = () => {
+  costHoverRevision++
   tooltipVisible.value = false
   tooltipData.value = null
 }

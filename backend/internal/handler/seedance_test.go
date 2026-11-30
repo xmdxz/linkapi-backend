@@ -4,17 +4,82 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+type seedanceArkReadStore struct {
+	service.SeedanceTaskStore
+	task *service.SeedanceTask
+}
+
+func (s seedanceArkReadStore) Get(context.Context, string) (*service.SeedanceTask, error) {
+	return s.task, nil
+}
+
+func TestSeedanceArkBridgeReadUsesTaskOwnershipAndSignedURL(t *testing.T) {
+	task := &service.SeedanceTask{
+		ID: service.SeedanceTaskPrefix + "sample", Model: "configured-model", UserID: 1, GroupID: 2, KeyID: 3,
+		Status: "completed", Size: "854x480", Resolution: "480p", Usage: &service.SeedanceUsage{Seconds: 4},
+		CreatedAt: time.Unix(10, 0), CompletedAt: time.Now().UTC(),
+	}
+	cfg := &config.Config{JWT: config.JWTConfig{Secret: "test-seedance-download-signing-secret"}}
+	gateway := service.NewOpenAIGatewayService(nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := &OpenAIGatewayHandler{seedance: service.NewSeedanceService(gateway, nil, seedanceArkReadStore{task: task}, nil)}
+	call := func(method string, keyID int64) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(method, "/api/v3"+service.SeedanceArkTasksPath+"/"+task.ID, nil)
+		ctx.Params = gin.Params{{Key: "task_id", Value: task.ID}}
+		ctx.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
+			ID: keyID, UserID: task.UserID, GroupID: &task.GroupID, Group: &service.Group{Platform: service.PlatformOpenAI},
+		})
+		handler.SeedanceTasks(ctx)
+		return recorder
+	}
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, 4).Code)
+	require.Equal(t, http.StatusMethodNotAllowed, call(http.MethodDelete, 3).Code)
+	response := call(http.MethodGet, 3)
+	require.Equal(t, http.StatusOK, response.Code)
+	var view struct {
+		Status  string `json:"status"`
+		Content struct {
+			VideoURL string `json:"video_url"`
+		} `json:"content"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &view))
+	require.Equal(t, "succeeded", view.Status)
+	link, err := url.Parse(view.Content.VideoURL)
+	require.NoError(t, err)
+	require.Equal(t, "https", link.Scheme)
+	require.Equal(t, "example.com", link.Host)
+	query := link.Query()
+	_, err = handler.seedance.GetArkDownload(context.Background(), task.ID, query.Get("expires"), query.Get("token"))
+	require.NoError(t, err)
+	_, err = handler.seedance.GetArkDownload(context.Background(), task.ID+"-other", query.Get("expires"), query.Get("token"))
+	require.ErrorIs(t, err, service.ErrSeedanceNotFound)
+	task.CompletedAt = time.Now().Add(-25 * time.Hour)
+	linkValue, err := handler.seedance.ArkDownloadURL(context.Background(), task, link.Host)
+	require.NoError(t, err)
+	link, err = url.Parse(linkValue)
+	require.NoError(t, err)
+	query = link.Query()
+	_, err = handler.seedance.GetArkDownload(context.Background(), task.ID, query.Get("expires"), query.Get("token"))
+	require.ErrorIs(t, err, service.ErrSeedanceNotFound)
+}
 
 func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
 	h, slots, bindings, upstream := newGrokMediaSlotHandler(t, false, false, service.PlatformOpenAI)

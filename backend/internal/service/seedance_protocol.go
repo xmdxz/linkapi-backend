@@ -27,15 +27,32 @@ var seedanceSizes = map[string][]string{
 }
 
 type SeedanceRequest struct {
-	fields          map[string]json.RawMessage
-	Seconds         int
-	Size            string
-	Resolution      string
-	ReferenceVideos int
-	ClientRequestID string
+	fields                   map[string]json.RawMessage
+	Seconds                  int
+	Size                     string
+	Resolution               string
+	ReferenceVideos          int
+	ReferenceSecondsEstimate decimal.Decimal
+	ClientRequestID          string
+	Model                    string
+	InboundEndpoint          string
+	ClientIP                 string
 }
 
 func ParseNewAPISeedanceRequest(contentType string, body []byte) (*SeedanceRequest, error) {
+	return parseSeedanceVideoRequest(contentType, body)
+}
+
+func ParseSeedanceArkBridgeRequest(body []byte, idempotencyKey string) (*SeedanceRequest, []byte, error) {
+	translated, err := translateSeedanceArkRequest(body, idempotencyKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	request, err := parseSeedanceVideoRequest("application/json", translated)
+	return request, translated, err
+}
+
+func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceRequest, error) {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	if mediaType != "application/json" {
 		return nil, errors.New("Seedance requires application/json")
@@ -48,14 +65,14 @@ func ParseNewAPISeedanceRequest(contentType string, body []byte) (*SeedanceReque
 		switch key {
 		case "model", "prompt", "seconds", "duration", "size", "resolution", "aspect_ratio",
 			"enable_audio", "extra_parameters", "mode", "metadata", "reference_images",
-			"reference_image_urls", "reference_videos", "reference_audios", "first_frame", "last_frame", "input_reference", "image":
+			"reference_image_urls", "reference_videos", "reference_audios", "first_frame", "last_frame", "input_reference", "image", "reference_video_seconds":
 		default:
 			return nil, errors.New("unsupported Seedance request field")
 		}
 	}
 	model, _ := seedanceString(input["model"])
-	if model != SeedanceModel {
-		return nil, errors.New("expected model seedance-2.5")
+	if strings.TrimSpace(model) == "" {
+		return nil, errors.New("model is required")
 	}
 	var seconds int
 	for _, key := range []string{"seconds", "duration"} {
@@ -172,7 +189,15 @@ func ParseNewAPISeedanceRequest(contentType string, body []byte) (*SeedanceReque
 			}
 		}
 	}
-	return &SeedanceRequest{fields: output, Seconds: seconds, Size: size, Resolution: resolution, ReferenceVideos: counts["video"], ClientRequestID: clientID}, nil
+	estimate := decimal.Zero
+	if raw, exists := input["reference_video_seconds"]; exists {
+		var valid bool
+		estimate, valid = seedanceNumber(raw)
+		if !valid || estimate.GreaterThan(decimal.New(302, -1)) || (counts["video"] == 0 && !estimate.IsZero()) {
+			return nil, errors.New("reference_video_seconds must be a number from 0 to 30.2 and requires a reference video when nonzero")
+		}
+	}
+	return &SeedanceRequest{fields: output, Seconds: seconds, Size: size, Resolution: resolution, ReferenceVideos: counts["video"], ReferenceSecondsEstimate: estimate, ClientRequestID: clientID, Model: model}, nil
 }
 
 func seedanceSize(fields map[string]json.RawMessage, mode string, visual bool) (string, string, error) {

@@ -2,12 +2,14 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -25,6 +27,7 @@ type UsageHandler struct {
 	apiKeyService  *service.APIKeyService
 	adminService   service.AdminService
 	cleanupService *service.UsageCleanupService
+	seedance       *service.SeedanceService
 }
 
 // NewUsageHandler creates a new admin usage handler
@@ -33,12 +36,14 @@ func NewUsageHandler(
 	apiKeyService *service.APIKeyService,
 	adminService service.AdminService,
 	cleanupService *service.UsageCleanupService,
+	seedance *service.SeedanceService,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
 		apiKeyService:  apiKeyService,
 		adminService:   adminService,
 		cleanupService: cleanupService,
+		seedance:       seedance,
 	}
 }
 
@@ -213,7 +218,67 @@ func (h *UsageHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Paginated(c, adminUsageLogResponses(c, records), result.Total, page, pageSize)
+	response.Paginated(c, adminUsageLogResponses(c, records, h.seedance != nil), result.Total, page, pageSize)
+}
+
+func (h *UsageHandler) GetVideoDownload(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		response.Forbidden(c, "Not authorized to download videos")
+		return
+	}
+	usageID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || usageID <= 0 {
+		response.BadRequest(c, "Invalid usage ID")
+		return
+	}
+	if h.seedance == nil {
+		response.NotFound(c, "Video download unavailable")
+		return
+	}
+	record, err := h.usageService.GetByID(c.Request.Context(), usageID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	path, err := h.seedance.UsageVideoDownloadPath(c.Request.Context(), record)
+	if errors.Is(err, service.ErrSeedanceNotFound) {
+		response.NotFound(c, "Video download unavailable")
+		return
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"download_path": path})
+}
+
+func (h *UsageHandler) GetVideoCostDetails(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		response.Forbidden(c, "Not authorized to access video cost details")
+		return
+	}
+	usageID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || usageID <= 0 {
+		response.BadRequest(c, "Invalid usage ID")
+		return
+	}
+	record, err := h.usageService.GetByID(c.Request.Context(), usageID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	details, err := h.seedance.UsageVideoCostDetails(c.Request.Context(), record)
+	if errors.Is(err, service.ErrSeedanceNotFound) {
+		response.NotFound(c, "Video cost details unavailable")
+		return
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, details)
 }
 
 // Stats handles getting usage statistics with filters

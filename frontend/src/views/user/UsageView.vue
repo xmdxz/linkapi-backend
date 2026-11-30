@@ -189,7 +189,19 @@
           default-sort-order="desc"
           @sort="handleSort"
           @ipGeoBatchFailed="handleIpGeoBatchFailed"
-        />
+        >
+          <template #model-extra="{ row }">
+            <button
+              v-if="row.has_video_download"
+              type="button"
+              class="block rounded text-primary-600 underline underline-offset-2 hover:text-primary-700 focus-visible:outline focus-visible:outline-2 disabled:opacity-50 dark:text-primary-400"
+              :disabled="downloadingVideos.has(row.id)"
+              @click="downloadUsageVideo(row.id)"
+            >
+              {{ t('usage.downloadVideo') }}
+            </button>
+          </template>
+        </UsageTable>
 
         <Pagination
           v-if="pagination.total > 0"
@@ -225,6 +237,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
+import { openUsageVideoDownload } from '@/utils/usageVideoDownload'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
@@ -609,6 +622,20 @@ const handleIpGeoBatchFailed = () => {
   appStore.showError(t('usage.ipGeo.batchFailed'))
 }
 
+const downloadingVideos = reactive(new Set<number>())
+const downloadUsageVideo = async (id: number) => {
+  if (downloadingVideos.has(id)) return
+  downloadingVideos.add(id)
+  try {
+    const { download_path } = await usageAPI.getVideoDownload(id)
+    openUsageVideoDownload(download_path)
+  } catch {
+    appStore.showError(t('usage.videoDownloadUnavailable'))
+  } finally {
+    downloadingVideos.delete(id)
+  }
+}
+
 const getRequestTypeExportText = (log: UsageLog): string => {
   const requestType = resolveUsageRequestType(log)
   if (requestType === 'cyber') return 'Cyber'
@@ -738,13 +765,13 @@ const HIDDEN_COLUMNS_KEY = 'user-usage-hidden-columns'
 const allColumns = computed<Column[]>(() => [
   { key: 'api_key', label: t('usage.apiKeyFilter'), sortable: false },
   { key: 'model', label: t('usage.model'), sortable: true },
-  { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
+  { key: 'reasoning_effort', label: t('usage.reasoningEffortOrResolution'), sortable: false },
   { key: 'endpoint', label: t('usage.endpoint'), sortable: false },
   { key: 'ip_address', label: 'IP', sortable: false },
   { key: 'group', label: t('admin.usage.group'), sortable: false },
   { key: 'stream', label: t('usage.type'), sortable: false },
   { key: 'billing_mode', label: t('admin.usage.billingMode'), sortable: false },
-  { key: 'tokens', label: t('usage.tokens'), sortable: false },
+  { key: 'tokens', label: t('usage.usageAmount'), sortable: false },
   { key: 'cost', label: t('usage.cost'), sortable: false },
   { key: 'latency', label: t('usage.latency'), sortable: false },
   { key: 'created_at', label: t('usage.time'), sortable: true },

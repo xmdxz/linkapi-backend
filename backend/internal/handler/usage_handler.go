@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type UsageHandler struct {
 	opsService     *service.OpsService
 	settingService *service.SettingService
 	channelService *service.ChannelService
+	seedance       *service.SeedanceService
 }
 
 // NewUsageHandler creates a new UsageHandler
@@ -60,6 +62,7 @@ func NewUsageHandler(
 	opsService *service.OpsService,
 	settingService *service.SettingService,
 	channelService *service.ChannelService,
+	seedance *service.SeedanceService,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
@@ -67,6 +70,7 @@ func NewUsageHandler(
 		opsService:     opsService,
 		settingService: settingService,
 		channelService: channelService,
+		seedance:       seedance,
 	}
 }
 
@@ -96,6 +100,7 @@ func (h *UsageHandler) userUsageLogs(c *gin.Context, records []service.UsageLog)
 	out := make([]dto.UsageLog, 0, len(records))
 	for i := range records {
 		item := dto.UsageLogFromService(&records[i]).Localized(acceptLanguage)
+		item.HasVideoDownload = h.seedance != nil && service.IsSeedanceVideoUsage(&records[i])
 		if records[i].ChannelID != nil && exposed[*records[i].ChannelID] {
 			item.ApplyResponseModel(&records[i])
 		}
@@ -434,6 +439,72 @@ func (h *UsageHandler) GetByID(c *gin.Context) {
 	}
 
 	response.Success(c, &h.userUsageLogs(c, []service.UsageLog{*record})[0])
+}
+
+func (h *UsageHandler) GetVideoDownload(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	usageID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || usageID <= 0 {
+		response.BadRequest(c, "Invalid usage ID")
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	record, err := h.usageService.GetByID(c.Request.Context(), usageID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if record.UserID != subject.UserID || h.seedance == nil {
+		response.NotFound(c, "Video download unavailable")
+		return
+	}
+	path, err := h.seedance.UsageVideoDownloadPath(c.Request.Context(), record)
+	if errors.Is(err, service.ErrSeedanceNotFound) {
+		response.NotFound(c, "Video download unavailable")
+		return
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"download_path": path})
+}
+
+func (h *UsageHandler) GetVideoCostDetails(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	usageID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || usageID <= 0 {
+		response.BadRequest(c, "Invalid usage ID")
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	record, err := h.usageService.GetByID(c.Request.Context(), usageID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if record.UserID != subject.UserID {
+		response.NotFound(c, "Video cost details unavailable")
+		return
+	}
+	details, err := h.seedance.UsageVideoCostDetails(c.Request.Context(), record)
+	if errors.Is(err, service.ErrSeedanceNotFound) {
+		response.NotFound(c, "Video cost details unavailable")
+		return
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, details)
 }
 
 // Stats handles getting usage statistics

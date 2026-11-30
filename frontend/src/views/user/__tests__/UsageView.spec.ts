@@ -12,6 +12,7 @@ const {
   getDashboardModels,
   getDashboardSnapshotV2,
   listMyErrorRequests,
+  getVideoDownload,
   list,
   getAvailable,
   showError,
@@ -24,6 +25,7 @@ const {
   getDashboardModels: vi.fn(),
   getDashboardSnapshotV2: vi.fn(),
   listMyErrorRequests: vi.fn(),
+  getVideoDownload: vi.fn(),
   list: vi.fn(),
   getAvailable: vi.fn(),
   showError: vi.fn(),
@@ -72,6 +74,8 @@ const messages: Record<string, string> = {
   'usage.exportSuccess': 'Export success',
   'usage.exportFailed': 'Export failed',
   'usage.exportRateLimited': 'Rate limited',
+  'usage.downloadVideo': 'Download video',
+  'usage.videoDownloadUnavailable': 'Video unavailable',
   'common.refresh': 'Refresh',
   'common.reset': 'Reset',
 }
@@ -83,6 +87,7 @@ vi.mock('@/api', () => ({
     getDashboardModels,
     getDashboardSnapshotV2,
     listMyErrorRequests,
+    getVideoDownload,
   },
   keysAPI: {
     list,
@@ -160,7 +165,10 @@ function mountUsageView() {
         DateRangePicker: true,
         Icon: true,
         UsageStatsCards: chartStub,
-        UsageTable: { ...chartStub, props: ['columns'] },
+        UsageTable: {
+          props: ['columns', 'data'],
+          template: '<div><slot v-for="row in data" name="model-extra" :row="row" /></div>',
+        },
         UserErrorRequestsTable: chartStub,
         ModelDistributionChart: chartStub,
         GroupDistributionChart: chartStub,
@@ -178,6 +186,7 @@ describe('user UsageView', () => {
     getDashboardModels.mockReset()
     getDashboardSnapshotV2.mockReset()
     listMyErrorRequests.mockReset()
+    getVideoDownload.mockReset()
     list.mockReset()
     getAvailable.mockReset()
     showError.mockReset()
@@ -215,6 +224,28 @@ describe('user UsageView', () => {
     listMyErrorRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
     list.mockResolvedValue({ items: [{ id: 1, name: 'demo-key' }], total: 1, page: 1, page_size: 100, pages: 1 })
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
+  })
+
+  it('requests a fresh download only for a downloadable video row', async () => {
+    const path = '/v1/seedance/download/video_seedance_sample?expires=123&token=sample'
+    query.mockResolvedValue({ items: [usageLog, { ...usageLog, id: 2, has_video_download: true }], total: 2, pages: 1 })
+    getVideoDownload.mockResolvedValue({ download_path: path })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const wrapper = mountUsageView()
+    try {
+      await flushPromises()
+      const buttons = wrapper.findAll('button').filter((button) => button.text() === 'Download video')
+      expect(buttons).toHaveLength(1)
+      expect(getVideoDownload).not.toHaveBeenCalled()
+      await buttons[0].trigger('click')
+      await flushPromises()
+      expect(getVideoDownload).toHaveBeenCalledWith(2)
+      expect(click).toHaveBeenCalledOnce()
+      expect((click.mock.contexts[0] as HTMLAnchorElement).href).toContain(path)
+    } finally {
+      click.mockRestore()
+      wrapper.unmount()
+    }
   })
 
   it('loads logs, stats, model stats, and snapshot on first render', async () => {

@@ -349,7 +349,9 @@ func isSeedanceTaskRead(c *gin.Context) bool {
 		return (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
 			service.IsSeedanceTaskID(c.Param("request_id"))
 	default:
-		return false
+		return strings.HasSuffix(c.FullPath(), service.SeedanceArkTasksPath+"/:task_id") &&
+			(c.Request.Method == http.MethodGet || c.Request.Method == http.MethodDelete) &&
+			service.IsSeedanceTaskID(c.Param("task_id"))
 	}
 }
 

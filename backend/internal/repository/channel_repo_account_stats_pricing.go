@@ -157,7 +157,7 @@ func replaceAccountStatsPricingRulesTx(ctx context.Context, tx *sql.Tx, channelI
 func createAccountStatsPricingRuleTx(ctx context.Context, tx *sql.Tx, rule *service.AccountStatsPricingRule) error {
 	err := tx.QueryRowContext(ctx,
 		`INSERT INTO channel_account_stats_pricing_rules (channel_id, name, group_ids, account_ids, sort_order)
-		 VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at, updated_at`,
+		 VALUES ($1, $2, COALESCE($3, '{}'::bigint[]), COALESCE($4, '{}'::bigint[]), $5) RETURNING id, created_at, updated_at`,
 		rule.ChannelID, rule.Name, pq.Array(rule.GroupIDs), pq.Array(rule.AccountIDs), rule.SortOrder,
 	).Scan(&rule.ID, &rule.CreatedAt, &rule.UpdatedAt)
 	if err != nil {

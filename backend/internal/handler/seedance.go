@@ -25,6 +25,10 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", "Seedance requires an OpenAI or composite group")
 		return
 	}
+	if c.Request.Method != http.MethodPost && service.IsSeedanceTaskID(c.Param("task_id")) {
+		h.seedanceArkTask(c, key)
+		return
+	}
 	endpoint := service.SeedanceEndpointCreate
 	setActualUpstreamEndpoint(c, EndpointSeedanceTasks)
 	taskID := ""
@@ -36,6 +40,62 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 		}
 	}
 	h.handleGrokMedia(c, endpoint, taskID)
+}
+
+func (h *OpenAIGatewayHandler) seedanceArkTask(c *gin.Context, key *service.APIKey) {
+	task, err := h.seedance.Get(c.Request.Context(), c.Param("task_id"), key)
+	if err != nil {
+		h.seedanceError(c, err)
+		return
+	}
+	if c.Request.Method == http.MethodDelete {
+		c.Header("Allow", "GET")
+		h.errorResponse(c, http.StatusMethodNotAllowed, "unsupported_operation", "This upstream does not support task cancellation or deletion")
+		return
+	}
+	var downloadURL string
+	if task.Status == "completed" {
+		downloadURL, err = h.seedance.ArkDownloadURL(c.Request.Context(), task, c.Request.Host)
+		if err != nil {
+			h.seedanceError(c, err)
+			return
+		}
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, seedanceArkView(task, downloadURL))
+}
+
+func seedanceArkView(task *service.SeedanceTask, downloadURL string) gin.H {
+	status := "running"
+	switch task.Status {
+	case "submitting", "queued":
+		status = "queued"
+	case "completed":
+		status = "succeeded"
+	case "failed", "cancelled":
+		status = task.Status
+	}
+	view := gin.H{
+		"id": task.ID, "model": task.RequestedModel(), "status": status,
+		"created_at": task.CreatedAt.Unix(), "updated_at": task.CreatedAt.Unix(), "resolution": task.Resolution,
+		"duration": task.Seconds, "generate_audio": true,
+	}
+	if ratio := task.AspectRatio(); ratio != "" {
+		view["ratio"] = ratio
+	}
+	if !task.CompletedAt.IsZero() && (status == "succeeded" || status == "failed" || status == "cancelled") {
+		view["updated_at"] = task.CompletedAt.Unix()
+	}
+	if status == "succeeded" {
+		if task.Usage != nil {
+			view["duration"] = task.Usage.Seconds
+		}
+		view["content"] = gin.H{"video_url": downloadURL}
+	}
+	if status == "failed" || status == "cancelled" {
+		view["error"] = gin.H{"code": "VideoGenerationFailed", "message": "Video generation " + status}
+	}
+	return view
 }
 
 // Ark reports actual completion tokens. Never infer tokens from duration or use

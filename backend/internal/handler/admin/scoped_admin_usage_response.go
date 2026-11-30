@@ -62,6 +62,9 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"image_size_source":            usage.ImageSizeSource,
 		"image_size_breakdown":         usage.ImageSizeBreakdown,
 		"media_type":                   usage.MediaType,
+		"video_count":                  usage.VideoCount,
+		"video_resolution":             usage.VideoResolution,
+		"video_duration_seconds":       usage.VideoDurationSeconds,
 		"user_agent":                   usage.UserAgent,
 		"ip_address":                   usage.IPAddress,
 		"session_id":                   usage.SessionID,
@@ -81,7 +84,7 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 	}
 }
 
-func adminUsageLogResponses(c *gin.Context, records []service.UsageLog) any {
+func adminUsageLogResponses(c *gin.Context, records []service.UsageLog, videoDownloads bool) any {
 	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
 		out := make([]gin.H, 0, len(records))
 		for i := range records {
@@ -91,7 +94,9 @@ func adminUsageLogResponses(c *gin.Context, records []service.UsageLog) any {
 	}
 	out := make([]dto.AdminUsageLog, 0, len(records))
 	for i := range records {
-		out = append(out, *dto.UsageLogFromServiceAdmin(&records[i]))
+		item := dto.UsageLogFromServiceAdmin(&records[i])
+		item.HasVideoDownload = videoDownloads && service.IsSeedanceVideoUsage(&records[i])
+		out = append(out, *item)
 	}
 	return out
 }

@@ -598,12 +598,13 @@ type BatchUpdateRedeemCodesRequest struct {
 
 // UsageLog 是普通用户接口使用的 usage log DTO（不包含管理员字段）。
 type UsageLog struct {
-	ID        int64  `json:"id"`
-	UserID    int64  `json:"user_id"`
-	APIKeyID  int64  `json:"api_key_id"`
-	AccountID int64  `json:"account_id"`
-	RequestID string `json:"request_id"`
-	Model     string `json:"model"`
+	ID               int64  `json:"id"`
+	UserID           int64  `json:"user_id"`
+	APIKeyID         int64  `json:"api_key_id"`
+	AccountID        int64  `json:"account_id"`
+	RequestID        string `json:"request_id"`
+	Model            string `json:"model"`
+	HasVideoDownload bool   `json:"has_video_download,omitempty"`
 	// ResponseModel is the final model that actually answered the request. It is
 	// only populated for regular users when the record's channel enables
 	// features_config.expose_response_model and it differs from Model. The
@@ -653,17 +654,20 @@ type UsageLog struct {
 	FirstTokenMs       *int `json:"first_token_ms"`
 
 	// 图片生成字段
-	ImageCount         int            `json:"image_count"`
-	ImageSize          *string        `json:"image_size"`
-	ImageInputSize     *string        `json:"image_input_size"`
-	ImageOutputSize    *string        `json:"image_output_size"`
-	ImageInputTokens   int            `json:"image_input_tokens"`
-	ImageInputCost     float64        `json:"image_input_cost"`
-	ImageOutputTokens  int            `json:"image_output_tokens"`
-	ImageOutputCost    float64        `json:"image_output_cost"`
-	ImageSizeSource    *string        `json:"image_size_source"`
-	ImageSizeBreakdown map[string]int `json:"image_size_breakdown"`
-	MediaType          *string        `json:"media_type"`
+	ImageCount           int            `json:"image_count"`
+	ImageSize            *string        `json:"image_size"`
+	ImageInputSize       *string        `json:"image_input_size"`
+	ImageOutputSize      *string        `json:"image_output_size"`
+	ImageInputTokens     int            `json:"image_input_tokens"`
+	ImageInputCost       float64        `json:"image_input_cost"`
+	ImageOutputTokens    int            `json:"image_output_tokens"`
+	ImageOutputCost      float64        `json:"image_output_cost"`
+	ImageSizeSource      *string        `json:"image_size_source"`
+	ImageSizeBreakdown   map[string]int `json:"image_size_breakdown"`
+	MediaType            *string        `json:"media_type"`
+	VideoCount           int            `json:"video_count,omitempty"`
+	VideoResolution      *string        `json:"video_resolution,omitempty"`
+	VideoDurationSeconds *int           `json:"video_duration_seconds,omitempty"`
 
 	// User-Agent
 	UserAgent *string `json:"user_agent"`

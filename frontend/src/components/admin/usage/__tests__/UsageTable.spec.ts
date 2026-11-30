@@ -8,12 +8,16 @@ const appStoreMocks = vi.hoisted(() => ({
   showSuccess: vi.fn(),
   showError: vi.fn(),
 }))
+const videoMocks = vi.hoisted(() => ({ getVideoDownload: vi.fn(), openUsageVideoDownload: vi.fn(), getAdminVideoCostDetails: vi.fn(), getUserVideoCostDetails: vi.fn() }))
 
 vi.mock('@/utils/ipGeoLookup', () => ipGeoMocks)
 vi.mock('@/stores/app', () => ({ useAppStore: () => appStoreMocks }))
+vi.mock('@/api/admin/usage', () => ({ adminUsageAPI: { getVideoDownload: videoMocks.getVideoDownload, getVideoCostDetails: videoMocks.getAdminVideoCostDetails } }))
+vi.mock('@/api/usage', () => ({ getVideoCostDetails: videoMocks.getUserVideoCostDetails }))
+vi.mock('@/utils/usageVideoDownload', () => ({ openUsageVideoDownload: videoMocks.openUsageVideoDownload }))
 
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import en from '@/i18n/locales/en/admin/resources'
@@ -93,7 +97,13 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => localizedMessages[locale][key] ?? messages[key] ?? key,
+      t: (key: string, params?: Record<string, string | number>) => {
+        if (key === 'usage.videoCount') return `${params?.count} video(s)`
+        if (key === 'usage.videoDuration') return `${params?.seconds}s clip`
+        if (key === 'usage.videoCostSeconds') return `${params?.seconds} s`
+        if (key === 'usage.videoCostUnitPrice') return `$${params?.price} / s`
+        return localizedMessages[locale][key] ?? messages[key] ?? key
+      },
     }),
   }
 })
@@ -145,6 +155,65 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
+  it.each([true, false])('displays the stored video price and measured seconds (admin: %s)', async (admin) => {
+    const getDetails = admin ? videoMocks.getAdminVideoCostDetails : videoMocks.getUserVideoCostDetails
+    getDetails.mockResolvedValueOnce({ price_per_second: '0.425', reference_video_seconds: '2.5', billable_seconds: '6.5' })
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [{ ...baseImageRow, id: 42, request_id: 'video_seedance_cost', billing_mode: 'video', video_count: 1, video_resolution: '720p', video_duration_seconds: 4 }],
+        showAccountBilling: admin,
+        columns: [],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const triggers = wrapper.findAll('.group.relative')
+    await triggers[triggers.length - 1].trigger('mouseenter')
+    await flushPromises()
+    expect(getDetails).toHaveBeenCalledWith(42)
+    const tooltip = wrapper.get('.fixed').text()
+    for (const value of ['720p', '$0.425 / s', '6.5 s', '2.5 s', '4 s']) expect(tooltip).toContain(value)
+    expect(tooltip).not.toContain('usage.unitPrice')
+    wrapper.unmount()
+  })
+
+  it('offers video downloads only for eligible usage records', async () => {
+    const downloadPath = '/v1/seedance/download/video_seedance_sample?expires=1&token=sample'
+    videoMocks.getVideoDownload.mockResolvedValueOnce({ download_path: downloadPath })
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { ...baseImageRow, id: 42, request_id: 'seedance', model: 'seedance-2.5', has_video_download: true },
+          { ...baseImageRow, id: 43 },
+        ],
+        showAdminVideoDownload: true,
+        columns: [],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const downloads = wrapper.findAll('button').filter(button => button.text() === 'usage.downloadVideo')
+    expect(downloads).toHaveLength(1)
+    await downloads[0].trigger('click')
+    expect(videoMocks.getVideoDownload).toHaveBeenCalledWith(42)
+    expect(videoMocks.openUsageVideoDownload).toHaveBeenCalledWith(downloadPath)
+    wrapper.unmount()
+  })
+
+  it.each(['480p', '720p', '1080p'])('shows %s resolution, clip length and total time instead of token metrics', (resolution) => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [{ ...baseImageRow, billing_mode: 'video', video_count: 1, video_resolution: resolution, video_duration_seconds: 4, duration_ms: 125_000 }],
+        columns: [],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.get('[data-testid="video-resolution-cell"]').text()).toBe(resolution)
+    expect(wrapper.get('[data-testid="video-usage-cell"]').text()).toContain('1 video(s)')
+    expect(wrapper.get('[data-testid="video-usage-cell"]').text()).toContain('4s clip')
+    expect(wrapper.get('[data-testid="video-latency-cell"]').text()).toContain('2m 5s')
+    expect(wrapper.find('[data-testid="output-tps"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the two OpenAI cache-write buckets without Anthropic lifetime labels', async () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', cache_creation_tokens: 2399, cache_creation_30m_tokens: 9, cache_creation_12h_tokens: 2390 }
     const wrapper = mount(UsageTable, {

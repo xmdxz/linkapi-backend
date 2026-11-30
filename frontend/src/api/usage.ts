@@ -6,6 +6,7 @@
 import { apiClient } from './client'
 import type {
   UsageLog,
+  VideoUsageCostDetails,
   UsageQueryParams,
   UsageStatsResponse,
   PaginatedResponse,
@@ -251,6 +252,16 @@ export async function getById(id: number): Promise<UsageLog> {
   return data
 }
 
+export async function getVideoDownload(id: number): Promise<{ download_path: string }> {
+  const { data } = await apiClient.get<{ download_path: string }>(`/usage/${id}/video-download`)
+  return data
+}
+
+export async function getVideoCostDetails(id: number): Promise<VideoUsageCostDetails> {
+  const { data } = await apiClient.get<VideoUsageCostDetails>(`/usage/${id}/video-cost-details`)
+  return data
+}
+
 // ==================== Dashboard API ====================
 
 /**
@@ -377,6 +388,7 @@ export const usageAPI = {
   getStatsByDateRange,
   getByDateRange,
   getById,
+  getVideoDownload,
   // Dashboard
   getDashboardStats,
   getDashboardTrend,

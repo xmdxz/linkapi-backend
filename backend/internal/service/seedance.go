@@ -14,10 +14,12 @@ import (
 )
 
 const (
-	SeedanceEndpointCreate           GrokMediaEndpoint        = "seedance_create"
-	SeedanceEndpointStatus           GrokMediaEndpoint        = "seedance_status"
-	SeedanceEndpointDelete           GrokMediaEndpoint        = "seedance_delete"
-	OpenAIEndpointCapabilitySeedance OpenAIEndpointCapability = "seedance"
+	SeedanceEndpointCreate                 GrokMediaEndpoint        = "seedance_create"
+	SeedanceEndpointStatus                 GrokMediaEndpoint        = "seedance_status"
+	SeedanceEndpointDelete                 GrokMediaEndpoint        = "seedance_delete"
+	OpenAIEndpointCapabilitySeedance       OpenAIEndpointCapability = "seedance"
+	OpenAIEndpointCapabilitySeedanceNewAPI OpenAIEndpointCapability = "seedance_newapi"
+	OpenAIEndpointCapabilitySeedanceCreate OpenAIEndpointCapability = "seedance_create"
 )
 
 func (e GrokMediaEndpoint) IsSeedance() bool {

@@ -1594,7 +1594,7 @@ export interface CodexUsageSnapshot {
 
 export type OpenAICompactMode = 'auto' | 'force_on' | 'force_off'
 export type OpenAIResponsesMode = 'auto' | 'force_responses' | 'force_chat_completions'
-export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance'
+export type OpenAIEndpointCapability = 'chat_completions' | 'embeddings' | 'seedance' | 'seedance_newapi'
 
 export interface OpenAICompactState {
   openai_compact_mode?: OpenAICompactMode
@@ -1829,12 +1829,19 @@ export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber'
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 export type ImageSizeBreakdown = Record<string, number>
 
+export interface VideoUsageCostDetails {
+  price_per_second: string
+  reference_video_seconds: string
+  billable_seconds: string
+}
+
 export interface UsageLog {
   id: number
   user_id: number
   api_key_id: number
   account_id: number | null
   request_id: string
+  has_video_download?: boolean
   model: string
   /** Final response model; only present for user rows when the channel enables expose_response_model. */
   response_model?: string | null
@@ -1883,6 +1890,10 @@ export interface UsageLog {
   image_input_cost: number
   image_output_tokens: number
   image_output_cost: number
+
+  video_count?: number
+  video_resolution?: string | null
+  video_duration_seconds?: number | null
 
   // User-Agent
   user_agent: string | null

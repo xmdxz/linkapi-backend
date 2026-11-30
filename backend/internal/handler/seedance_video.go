@@ -8,16 +8,21 @@ import (
 	"strconv"
 
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
-// SeedanceVideoDispatch resolves the model before the composite group middleware
-// can rewrite it. Other video requests continue through the normal route.
+// SeedanceVideoDispatch leaves video requests without a NewAPI candidate on the normal route.
 func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
-	if h == nil || h.seedance == nil {
+	if h == nil || h.seedance == nil || h.gatewayService == nil {
+		return
+	}
+	apiKey, ok := middleware.GetAPIKeyFromContext(c)
+	if !ok || apiKey.GroupID == nil || apiKey.Group == nil ||
+		(apiKey.Group.Platform != service.PlatformOpenAI && apiKey.Group.Platform != service.PlatformComposite) {
 		return
 	}
 	contentType := c.GetHeader("Content-Type")
@@ -36,11 +41,29 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 		return
 	}
 	c.Request.Body = pkghttputil.NewPrereadBody(body)
-	if gjson.GetBytes(body, "model").String() != service.SeedanceModel {
+	model := gjson.GetBytes(body, "model").String()
+	if model == "" {
+		return
+	}
+	ctx := service.WithOpenAIProfitControlSuppressed(c.Request.Context())
+	selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(ctx, apiKey.GroupID, "", "", model, nil,
+		service.OpenAIUpstreamTransportHTTPSSE, service.OpenAIEndpointCapabilitySeedanceNewAPI, false, false, false)
+	if selection != nil && selection.Acquired && selection.ReleaseFunc != nil {
+		selection.ReleaseFunc = wrapReleaseOnDone(ctx, selection.ReleaseFunc)
+		defer selection.ReleaseFunc()
+	}
+	if errors.Is(err, service.ErrNoAvailableAccounts) || (err == nil && (selection == nil || selection.Account == nil)) {
 		return
 	}
 	c.Abort()
-	setOpsRequestContext(c, service.SeedanceModel, false)
+	if err != nil {
+		h.seedanceError(c, err)
+		return
+	}
+	if !service.GroupAllowsImageGeneration(apiKey.Group) {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage())
+		return
+	}
 	if len(body) > service.SeedanceBodyLimit {
 		h.seedanceError(c, service.ErrSeedanceTooLarge)
 		return
@@ -50,20 +73,18 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
+	if public, ok := service.RequestedPublicModelFromContext(ctx); ok {
+		request.Model = public
+	}
+	setOpsRequestContext(c, request.Model, false)
 
-	apiKey, ok := middleware.GetAPIKeyFromContext(c)
 	subject, hasSubject := middleware.GetAuthSubjectFromContext(c)
-	if !ok || !hasSubject {
+	if !hasSubject {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
-	accountID, err := h.seedance.AccountID(apiKey)
-	if err != nil {
-		h.seedanceError(c, err)
-		return
-	}
 	reqLog := requestLogger(c, "handler.openai_gateway.seedance_video")
-	if decision := h.checkSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIImages, service.SeedanceModel, body); decision != nil && !decision.AllowNextStage {
+	if decision := h.checkSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIImages, request.Model, body); decision != nil && !decision.AllowNextStage {
 		h.openAISecurityAuditError(c, decision)
 		return
 	}
@@ -75,7 +96,6 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 	if release != nil {
 		defer release()
 	}
-	ctx := c.Request.Context()
 	subscription, _ := middleware.GetSubscriptionFromContext(c)
 	if err := h.billingCacheService.CheckBillingEligibility(ctx, apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(ctx, apiKey)); err != nil {
 		status, code, message, retryAfter := billingErrorDetails(err)
@@ -85,13 +105,50 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 		h.errorResponse(c, status, code, message)
 		return
 	}
-	task, err := h.seedance.Submit(c.Request.Context(), apiKey, subscription, request)
+	accountRelease, outcome := h.acquireResponsesAccountSlot(c, apiKey.GroupID, "", selection, false, &streamStarted, reqLog)
+	if outcome != openAISlotAcquireOK {
+		return
+	}
+	if accountRelease != nil {
+		defer accountRelease()
+	}
+	setOpsSelectedAccount(c, selection.Account.ID, selection.Account.Platform)
+	request.ClientIP = ip.GetClientIP(c)
+	task, err := h.seedance.Submit(ctx, apiKey, subscription, request, selection.Account, model)
 	if err != nil {
 		h.seedanceError(c, err)
 		return
 	}
-	setOpsSelectedAccount(c, accountID, service.PlatformOpenAI)
 	c.JSON(http.StatusOK, seedanceVideoView(task))
+}
+
+func (h *OpenAIGatewayHandler) submitSeedanceArk(c *gin.Context, key *service.APIKey, subscription *service.UserSubscription, account *service.Account, requestModel, routingModel string, body []byte) {
+	if h.seedance == nil {
+		h.seedanceError(c, service.ErrSeedanceUnavailable)
+		return
+	}
+	if len(body) > service.SeedanceBodyLimit {
+		h.seedanceError(c, service.ErrSeedanceTooLarge)
+		return
+	}
+	request, _, err := service.ParseSeedanceArkBridgeRequest(body, c.GetHeader("Idempotency-Key"))
+	if err != nil {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return
+	}
+	request.Model = requestModel
+	if public, ok := service.RequestedPublicModelFromContext(c.Request.Context()); ok {
+		request.Model = public
+	}
+	request.InboundEndpoint = c.FullPath()
+	request.ClientIP = ip.GetClientIP(c)
+	setActualUpstreamEndpoint(c, "/v1/videos")
+	task, err := h.seedance.Submit(c.Request.Context(), key, subscription, request, account, routingModel)
+	if err != nil {
+		h.seedanceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": task.ID})
 }
 
 func (h *OpenAIGatewayHandler) SeedanceVideoStatus(c *gin.Context) {
@@ -127,6 +184,21 @@ func (h *OpenAIGatewayHandler) SeedanceVideoContent(c *gin.Context) {
 		h.seedanceError(c, err)
 		return
 	}
+	h.streamSeedanceVideo(c, task)
+}
+
+func (h *OpenAIGatewayHandler) SeedanceArkDownload(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	task, err := h.seedance.GetArkDownload(c.Request.Context(), c.Param("task_id"), c.Query("expires"), c.Query("token"))
+	if err != nil {
+		h.seedanceError(c, err)
+		return
+	}
+	h.streamSeedanceVideo(c, task)
+}
+
+func (h *OpenAIGatewayHandler) streamSeedanceVideo(c *gin.Context, task *service.SeedanceTask) {
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
 		c.Header("Allow", "GET, HEAD")
 		c.AbortWithStatus(http.StatusMethodNotAllowed)
@@ -194,7 +266,7 @@ func seedanceVideoView(task *service.SeedanceTask) gin.H {
 	case "metering_pending", "settling":
 		status = "in_progress"
 	}
-	view := gin.H{"id": task.ID, "object": "video", "model": service.SeedanceModel,
+	view := gin.H{"id": task.ID, "object": "video", "model": task.RequestedModel(),
 		"status": status, "progress": task.Progress, "size": task.Size, "seconds": task.Seconds,
 		"enable_audio": true, "created_at": task.CreatedAt.Unix()}
 	if task.ClientRequestID != "" {
@@ -221,13 +293,14 @@ func (h *OpenAIGatewayHandler) seedanceError(c *gin.Context, err error) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 	case errors.Is(err, service.ErrSeedanceQuota):
 		h.errorResponse(c, http.StatusPaymentRequired, "insufficient_quota", err.Error())
-	case errors.Is(err, service.ErrSeedanceBusy):
-		c.Header("Retry-After", "5")
-		h.errorResponse(c, http.StatusServiceUnavailable, "api_error", err.Error())
+	case errors.Is(err, service.ErrSeedancePriceMissing):
+		h.errorResponse(c, http.StatusServiceUnavailable, "video_price_not_configured", err.Error())
 	case errors.Is(err, service.ErrSeedanceConflict), errors.Is(err, service.ErrSeedanceNotReady):
 		h.errorResponse(c, http.StatusConflict, "invalid_request_error", err.Error())
 	case errors.Is(err, service.ErrSeedanceTooLarge):
 		h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", err.Error())
+	case errors.Is(err, service.ErrSeedanceModelUnsupported):
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	default:
 		h.errorResponse(c, http.StatusServiceUnavailable, "api_error", service.ErrSeedanceUnavailable.Error())
 	}

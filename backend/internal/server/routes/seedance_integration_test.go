@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,7 @@ import (
 	_ "github.com/Wei-Shaw/sub2api/ent/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
+	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -70,7 +73,14 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	defer db.Close()
 	require.NoError(t, repository.ApplyMigrations(ctx, db))
 	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
-	rdb := redis.NewClient(&redis.Options{Addr: redisAddr})
+	redisDB := 0
+	if value := os.Getenv("SUB2API_SEEDANCE_TEST_REDIS_DB"); value != "" {
+		var err error
+		redisDB, err = strconv.Atoi(value)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, redisDB, 0)
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: redisAddr, DB: redisDB})
 	defer rdb.Close()
 	require.NoError(t, rdb.Ping(ctx).Err())
 
@@ -85,15 +95,22 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost && r.URL.Path == "/v1/videos" {
 			var payload struct {
+				Model       string
 				Prompt      string
 				Seconds     int
 				Size        string
-				EnableAudio bool `json:"enable_audio"`
+				EnableAudio bool            `json:"enable_audio"`
+				Estimate    json.RawMessage `json:"reference_video_seconds"`
 				Metadata    struct {
 					ClientRequestID string `json:"client_request_id"`
 				}
 			}
-			if json.NewDecoder(r.Body).Decode(&payload) != nil || !payload.EnableAudio {
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || !payload.EnableAudio || len(payload.Estimate) != 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if payload.Prompt == "ark" && payload.Model != "configured-upstream-model" {
+				t.Errorf("unexpected Ark upstream model: %q", payload.Model)
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -155,18 +172,19 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 
 	marker := uuid.NewString()
 	user := client.User.Create().SetEmail(marker + "@example.test").SetPasswordHash("test").SetBalance(26).SetConcurrency(20).SaveX(ctx)
-	group := client.Group.Create().SetName(marker).SetPlatform(service.PlatformOpenAI).SetRateMultiplier(1.25).SaveX(ctx)
+	group := client.Group.Create().SetName(marker).SetPlatform(service.PlatformOpenAI).SetRateMultiplier(1.25).
+		SetAllowImageGeneration(true).SaveX(ctx)
 	account := client.Account.Create().SetName(marker).SetPlatform(service.PlatformOpenAI).SetType(service.AccountTypeAPIKey).
-		SetCredentials(map[string]any{"base_url": mock.URL, "api_key": "seedance-test-upstream"}).
+		SetCredentials(map[string]any{"base_url": mock.URL, "api_key": "seedance-test-upstream",
+			"openai_capabilities": []string{"seedance_newapi"},
+			"model_mapping":       map[string]any{"seedance-2.5": "seedance-2.5", "managed-ark-model": "configured-upstream-model"}}).
 		SetConcurrency(20).SetSchedulable(true).SaveX(ctx)
 	client.AccountGroup.Create().SetAccountID(account.ID).SetGroupID(group.ID).SaveX(ctx)
 	newKey := func(name string) *ent.APIKey {
 		return client.APIKey.Create().SetUserID(user.ID).SetGroupID(group.ID).SetName(name).SetKey("sk-" + uuid.NewString()).SetQuota(26).SaveX(ctx)
 	}
 	owner, other := newKey("owner"), newKey("other")
-	cfg := &config.Config{RunMode: config.RunModeStandard, Seedance: config.SeedanceConfig{
-		GroupID: group.ID, AccountID: account.ID, Price480P: "0.32", Price720P: "0.34", Price1080P: "1.40",
-	}}
+	cfg := &config.Config{RunMode: config.RunModeStandard, JWT: config.JWTConfig{Secret: "test-seedance-download-signing-secret"}}
 	cfg.Gateway.MaxBodySize = 256 << 20
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 	users := repository.NewUserRepository(client, db)
@@ -178,16 +196,52 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	defer billingCache.Stop()
 	concurrency := service.NewConcurrencyService(repository.NewConcurrencyCache(rdb, 20, 30))
 	accounts := repository.NewAccountRepository(client, db, nil)
+	channels := service.NewChannelService(repository.NewChannelRepository(db), groups, nil, nil, nil)
+	price480, price720, price1080, arkPrice := 0.32, 0.34, 1.40, 0.30
+	modelPrices := []service.ChannelModelPricing{
+		{Platform: service.PlatformOpenAI, Models: []string{"seedance-2.5"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
+			{TierLabel: "480p", PerRequestPrice: &price480}, {TierLabel: "720p", PerRequestPrice: &price720}, {TierLabel: "1080p", PerRequestPrice: &price1080},
+		}},
+		{Platform: service.PlatformOpenAI, Models: []string{"configured-upstream-model"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
+			{TierLabel: "480p", PerRequestPrice: &arkPrice},
+		}},
+	}
+	cost720 := 0.50
+	statsRules := []service.AccountStatsPricingRule{{Name: "supplier", AccountIDs: []int64{account.ID}, Pricing: []service.ChannelModelPricing{
+		{Platform: service.PlatformOpenAI, Models: []string{"seedance-2.5"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
+			{TierLabel: "720p", PerRequestPrice: &cost720},
+		}, PerRequestPrice: &price480},
+	}}}
+	channel, err := channels.Create(ctx, &service.CreateChannelInput{Name: marker, GroupIDs: []int64{group.ID},
+		BillingModelSource: service.BillingModelSourceUpstream, ModelPricing: modelPrices, AccountStatsPricingRules: statsRules})
+	require.NoError(t, err)
 	gateway := service.NewOpenAIGatewayService(accounts, nil, nil, users, subs, nil, nil, cfg, nil, concurrency,
-		nil, nil, billingCache, repository.NewHTTPUpstream(cfg), nil, nil, nil, nil, nil, nil, nil, nil)
+		nil, nil, billingCache, repository.NewHTTPUpstream(cfg), nil, nil, nil, nil, channels, nil, nil, nil)
 	store := &seedanceRestartStore{SeedanceTaskStore: repository.NewSeedanceTaskStore(rdb)}
 	store.interrupt.Store(true)
 	newRouter := func() (*service.SeedanceService, *gin.Engine) {
-		svc := service.NewSeedanceService(cfg, gateway, keyService, store, seedanceTestBilling{repository.NewSeedanceBillingRepository(db), t})
+		svc := service.NewSeedanceService(gateway, keyService, store, seedanceTestBilling{repository.NewSeedanceBillingRepository(db), t})
 		h := handler.ProvideOpenAIGatewayHandler(gateway, nil, concurrency, billingCache, keyService, nil, nil, nil, nil, nil, cfg, nil, nil, svc)
 		r := gin.New()
+		usageService := service.NewUsageService(repository.NewUsageLogRepository(client, db), nil, nil, nil)
+		usage := handler.NewUsageHandler(usageService, keyService, nil, nil, channels, svc)
+		r.GET("/test-usage/:id/:owner/video-download", func(c *gin.Context) {
+			userID := user.ID
+			if c.Param("owner") != "owner" {
+				userID++
+			}
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: userID})
+			usage.GetVideoDownload(c)
+		})
+		r.GET("/test-usage/:id/video-cost-details", func(c *gin.Context) {
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: user.ID})
+			usage.GetVideoCostDetails(c)
+		})
 		// The production registration wraps this handler in the admin auth chain.
 		r.POST("/test-admin/:request_id/reconcile", h.ReconcileSeedanceVideo)
+		adminUsage := admin.NewUsageHandler(usageService, keyService, nil, nil, svc)
+		r.GET("/test-admin/usage/:id/video-download", adminUsage.GetVideoDownload)
+		r.GET("/test-admin/usage/:id/video-cost-details", adminUsage.GetVideoCostDetails)
 		subscriptions := service.NewSubscriptionService(groups, subs, billingCache, client, cfg)
 		t.Cleanup(subscriptions.Stop)
 		RegisterGatewayRoutes(r, &handler.Handlers{OpenAIGateway: h, Gateway: &handler.GatewayHandler{}, AsyncImage: &handler.AsyncImageHandler{}},
@@ -199,7 +253,13 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	defer func() { svc.Stop() }()
 	call := func(method, path, key, body string, ranged bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+key)
+		req.RemoteAddr = "203.0.113.21:4321"
+		if method == http.MethodPost {
+			req.RemoteAddr = "203.0.113.20:4321"
+		}
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		if ranged {
 			req.Header.Set("Range", "bytes=0-3")
@@ -226,7 +286,7 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		require.InDelta(t, quota, freshKey.QuotaUsed, 1e-9)
 		require.Equal(t, logs, count)
 	}
-	const reference = `{"model":"seedance-2.5","prompt":"reference","seconds":17,"size":"1280x720","reference_videos":[{"video_url":"https://example.test/reference.mp4"}],"metadata":{"client_request_id":"case-reference"}}`
+	const reference = `{"model":"seedance-2.5","prompt":"reference","seconds":17,"size":"1280x720","reference_video_seconds":2,"reference_videos":[{"video_url":"https://example.test/reference.mp4"}],"metadata":{"client_request_id":"case-reference"}}`
 	replays := make(chan *httptest.ResponseRecorder, 4)
 	var submitters sync.WaitGroup
 	for range cap(replays) {
@@ -239,21 +299,30 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		require.Equal(t, id, taskID(replay))
 	}
 	path := "/v1/videos/" + id
+	reserved, err := store.Get(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, int64(807500000), reserved.ReservedUnits)
 	require.Equal(t, id, taskID(call(http.MethodPost, "/v1/videos", owner.Key, reference, false)))
 	require.Equal(t, int64(1), submits.Load())
 	require.Equal(t, http.StatusConflict, call(http.MethodPost, "/v1/videos", owner.Key, strings.Replace(reference, "17", "18", 1), false).Code)
+	require.Equal(t, http.StatusConflict, call(http.MethodPost, "/v1/videos", owner.Key, strings.Replace(reference, `"reference_video_seconds":2`, `"reference_video_seconds":3`, 1), false).Code)
 	require.Equal(t, http.StatusNotFound, call(http.MethodGet, path, other.Key, "", false).Code)
 	require.Equal(t, http.StatusNotFound, call(http.MethodHead, path+"/content", other.Key, "", true).Code)
 	require.Equal(t, int64(0), downloads.Load())
 	require.Equal(t, http.StatusPaymentRequired, call(http.MethodPost, "/v1/videos", other.Key,
-		`{"model":"seedance-2.5","prompt":"plain","seconds":4,"size":"854x480"}`, false).Code)
+		`{"model":"seedance-2.5","prompt":"plain","seconds":30,"size":"1920x1080"}`, false).Code)
 	require.Eventually(t, func() bool {
 		return strings.Contains(call(http.MethodGet, path, owner.Key, "", false).Body.String(), `"progress":99`)
 	}, 18*time.Second, 100*time.Millisecond)
 	assertCharges(owner.ID, 26, 0, 0)
 	svc.Stop()
 	final.Store(true)
-	cfg.Seedance.Price720P = "0.99"
+	updatedPrice720 := 0.99
+	modelPrices[0].Intervals[1].PerRequestPrice = &updatedPrice720
+	updatedCost720 := 0.90
+	statsRules[0].Pricing[0].Intervals[0].PerRequestPrice = &updatedCost720
+	_, err = channels.Update(ctx, channel.ID, &service.UpdateChannelInput{ModelPricing: &modelPrices, AccountStatsPricingRules: &statsRules})
+	require.NoError(t, err)
 	svc, router = newRouter()
 	require.Eventually(t, func() bool {
 		record, err := store.Get(ctx, id)
@@ -261,6 +330,15 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		return err == nil && dbErr == nil && record.Status == "settling" && fresh.QuotaUsed == 7.8625
 	}, 15*time.Second, 100*time.Millisecond)
 	assertCharges(owner.ID, 18.1375, 7.8625, 1)
+	var supplierCost float64
+	var usageIP string
+	var durationMs int
+	var firstTokenMs sql.NullInt64
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT account_stats_cost, ip_address, duration_ms, first_token_ms FROM usage_logs WHERE request_id=$1", id).Scan(&supplierCost, &usageIP, &durationMs, &firstTokenMs))
+	require.InDelta(t, 9.25, supplierCost, 1e-9)
+	require.Equal(t, "203.0.113.20", usageIP)
+	require.Positive(t, durationMs)
+	require.False(t, firstTokenMs.Valid)
 	svc.Stop()
 	store.interrupt.Store(false)
 	svc, router = newRouter()
@@ -269,9 +347,8 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		return strings.Contains(body, `"status":"completed"`) && strings.Contains(body, `"reference_video_seconds":2.5`)
 	}, 8*time.Second, 100*time.Millisecond)
 	require.NotContains(t, call(http.MethodGet, path, owner.Key, "", false).Body.String(), "private.invalid")
-	var cost string
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT account_stats_cost::text FROM usage_logs WHERE request_id=$1", id).Scan(&cost))
-	require.True(t, strings.HasPrefix(cost, "10.175"), cost)
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT account_stats_cost FROM usage_logs WHERE request_id=$1", id).Scan(&supplierCost))
+	require.InDelta(t, 9.25, supplierCost, 1e-9)
 	for range 5 {
 		require.Equal(t, http.StatusOK, call(http.MethodGet, path, owner.Key, "", false).Code)
 	}
@@ -297,6 +374,8 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		return strings.Contains(call(http.MethodGet, "/v1/videos/"+failedID, owner.Key, "", false).Body.String(), `"status":"failed"`)
 	}, 12*time.Second, 100*time.Millisecond)
 	assertCharges(owner.ID, 18.1375, 7.8625, 1)
+	require.Equal(t, http.StatusPaymentRequired, call(http.MethodPost, "/v1/videos", owner.Key,
+		`{"model":"seedance-2.5","prompt":"plain","seconds":30,"size":"1920x1080"}`, false).Code)
 	plainID := taskID(call(http.MethodPost, "/v1/videos", owner.Key, plain, false))
 	require.Eventually(t, func() bool {
 		return strings.Contains(call(http.MethodGet, "/v1/videos/"+plainID, owner.Key, "", false).Body.String(), `"status":"completed"`)
@@ -332,7 +411,7 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	distinct := make(chan int, 2)
 	for i := range 2 {
 		submitters.Go(func() {
-			body := strings.Replace(plain, "case-plain", fmt.Sprintf("distinct-%d", i), 1)
+			body := strings.Replace(strings.Replace(plain, `"seconds":4`, `"seconds":30`, 1), "case-plain", fmt.Sprintf("distinct-%d", i), 1)
 			distinct <- call(http.MethodPost, "/v1/videos", other.Key, body, false).Code
 		})
 	}
@@ -345,14 +424,16 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 
 	svc.Stop()
 	subGroup := client.Group.Create().SetName(marker + "-sub").SetPlatform(service.PlatformOpenAI).
-		SetSubscriptionType(service.SubscriptionTypeSubscription).SetRateMultiplier(1).SaveX(ctx)
+		SetSubscriptionType(service.SubscriptionTypeSubscription).SetRateMultiplier(1).
+		SetAllowImageGeneration(true).SaveX(ctx)
+	_, err = channels.Update(ctx, channel.ID, &service.UpdateChannelInput{GroupIDs: &[]int64{group.ID, subGroup.ID}})
+	require.NoError(t, err)
 	client.AccountGroup.Create().SetAccountID(account.ID).SetGroupID(subGroup.ID).SaveX(ctx)
 	sub := &service.UserSubscription{UserID: user.ID, GroupID: subGroup.ID, Status: service.SubscriptionStatusActive,
 		StartsAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(48 * time.Hour)}
 	require.NoError(t, subs.Create(ctx, sub))
 	subKey := client.APIKey.Create().SetUserID(user.ID).SetGroupID(subGroup.ID).SetName("subscriber").
 		SetKey("sk-" + uuid.NewString()).SetQuota(26).SaveX(ctx)
-	cfg.Seedance.GroupID = subGroup.ID
 	svc, router = newRouter()
 	subID := taskID(call(http.MethodPost, "/v1/videos", subKey.Key, plain, false))
 	require.Eventually(t, func() bool {
@@ -362,4 +443,70 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 1.28, freshSub.DailyUsageUSD, 1e-9)
 	assertCharges(subKey.ID, 11.7375, 1.28, 1)
+
+	const arkBase = "/api/v3/contents/generations/tasks"
+	const arkBody = `{"model":"managed-ark-model","duration":4,"resolution":"480p","ratio":"16:9",
+		"content":[{"type":"text","text":"ark"}],"metadata":{"client_request_id":"case-ark"}}`
+	before := submits.Load()
+	arkID := taskID(call(http.MethodPost, arkBase, owner.Key, arkBody, false))
+	arkPath := arkBase + "/" + arkID
+	require.Equal(t, arkID, taskID(call(http.MethodPost, arkBase, owner.Key, arkBody, false)))
+	require.Equal(t, before+1, submits.Load())
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, arkPath, other.Key, "", false).Code)
+	require.Equal(t, http.StatusMethodNotAllowed, call(http.MethodDelete, arkPath, owner.Key, "", false).Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(call(http.MethodGet, arkPath, owner.Key, "", false).Body.String(), `"status":"succeeded"`)
+	}, 12*time.Second, 100*time.Millisecond)
+	client.APIKey.UpdateOneID(owner.ID).SetStatus(service.StatusAPIKeyQuotaExhausted).ExecX(ctx)
+	keyService.InvalidateAuthCacheByKey(ctx, owner.Key)
+	w = call(http.MethodGet, arkPath, owner.Key, "", false)
+	require.Equal(t, http.StatusOK, w.Code)
+	var arkView struct {
+		Model   string
+		Content struct {
+			VideoURL string `json:"video_url"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &arkView))
+	require.Equal(t, "managed-ark-model", arkView.Model)
+	downloadURL, err := url.Parse(arkView.Content.VideoURL)
+	require.NoError(t, err)
+	require.Equal(t, "https", downloadURL.Scheme)
+	require.Equal(t, "example.com", downloadURL.Host)
+	require.Equal(t, service.SeedanceArkDownloadPath+arkID, downloadURL.Path)
+	require.NotEmpty(t, downloadURL.Query().Get("token"))
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, downloadURL.Path, "", "", true).Code)
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, downloadURL.RequestURI()+"x", "", "", true).Code)
+	require.Equal(t, http.StatusPartialContent, call(http.MethodGet, downloadURL.RequestURI(), "", "", true).Code)
+	require.Equal(t, http.StatusPartialContent, call(http.MethodHead, downloadURL.RequestURI(), "", "", true).Code)
+	protectedPath := "/v1/videos/" + arkID + "/content"
+	require.Equal(t, http.StatusUnauthorized, call(http.MethodGet, protectedPath, "", "", true).Code)
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, protectedPath, other.Key, "", true).Code)
+	require.Equal(t, http.StatusPartialContent, call(http.MethodGet, protectedPath, owner.Key, "", true).Code)
+	var arkCount int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE request_id=$1 AND inbound_endpoint=$2 AND upstream_model=$3 AND ip_address=$4", arkID, arkBase, "configured-upstream-model", "203.0.113.20").Scan(&arkCount))
+	require.Equal(t, 1, arkCount)
+	var usageID int64
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT id FROM usage_logs WHERE request_id=$1", arkID).Scan(&usageID))
+	usagePath := fmt.Sprintf("/test-usage/%d", usageID)
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, usagePath+"/other/video-download", "", "", false).Code)
+	w = call(http.MethodGet, usagePath+"/owner/video-download", "", "", false)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var usageDownload struct {
+		Data struct {
+			Path string `json:"download_path"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &usageDownload))
+	require.Equal(t, http.StatusPartialContent, call(http.MethodGet, usageDownload.Data.Path, "", "", true).Code)
+	w = call(http.MethodGet, fmt.Sprintf("/test-admin/usage/%d/video-download", usageID), "", "", false)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &usageDownload))
+	require.Equal(t, http.StatusPartialContent, call(http.MethodGet, usageDownload.Data.Path, "", "", true).Code)
+	for _, base := range []string{"/test-usage", "/test-admin/usage"} {
+		result := call(http.MethodGet, fmt.Sprintf("%s/%d/video-cost-details", base, usageID), "", "", false)
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		require.Contains(t, result.Body.String(), `"billable_seconds":"4"`)
+		require.Contains(t, result.Body.String(), `"reference_video_seconds":"0"`)
+	}
 }

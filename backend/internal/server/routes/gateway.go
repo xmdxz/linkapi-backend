@@ -49,17 +49,7 @@ func RegisterGatewayRoutes(
 	clientRequestID := middleware.ClientRequestID()
 	opsErrorLogger := handler.OpsErrorLoggerMiddleware(opsService)
 	endpointNorm := handler.InboundEndpointMiddleware()
-	routeCompositeTarget := compositeTargetPlatformMiddleware(compositeResolver)
-	compositeTarget := func(c *gin.Context) {
-		// Seedance selects its dedicated upstream using the original model.
-		if c.Request.Method == http.MethodPost && c.FullPath() == "/v1/videos" {
-			h.OpenAIGateway.SeedanceVideoDispatch(c)
-			if c.IsAborted() {
-				return
-			}
-		}
-		routeCompositeTarget(c)
-	}
+	compositeTarget := compositeTargetPlatformMiddleware(compositeResolver)
 	compositeGeminiTarget := compositeGeminiTargetPlatformMiddleware(compositeResolver)
 
 	// 未分组 Key 拦截中间件（按协议格式区分错误响应）
@@ -119,10 +109,17 @@ func RegisterGatewayRoutes(
 		}
 	}
 	videoGenerationHandler := func(c *gin.Context) {
+		platform := getGroupPlatform(c)
+		if c.FullPath() == "/v1/videos" && (platform == service.PlatformOpenAI || platform == service.PlatformComposite) {
+			h.OpenAIGateway.SeedanceVideoDispatch(c)
+			if c.IsAborted() {
+				return
+			}
+		}
 		// Video status/content lookups below already allow Composite groups; keep
 		// task creation aligned so composite keys that route to Grok accounts can
 		// submit video generation jobs.
-		if platform := getGroupPlatform(c); platform == service.PlatformGrok || platform == service.PlatformComposite {
+		if platform == service.PlatformGrok || platform == service.PlatformComposite {
 			h.OpenAIGateway.GrokVideoGeneration(c)
 			return
 		}
@@ -420,10 +417,13 @@ func RegisterGatewayRoutes(
 	rootRoute := func(method, path string, limit gin.HandlerFunc, handler gin.HandlerFunc) {
 		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
 	}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		r.Handle(method, service.SeedanceArkDownloadPath+":task_id", clientRequestID, h.OpenAIGateway.SeedanceArkDownload)
+	}
 	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
-		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
-		rootRoute(http.MethodGet, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
-		rootRoute(http.MethodDelete, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
+		rootRoute(http.MethodPost, prefix+service.SeedanceArkTasksPath, bodyLimit, h.OpenAIGateway.SeedanceTasks)
+		rootRoute(http.MethodGet, prefix+service.SeedanceArkTasksPath+"/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
+		rootRoute(http.MethodDelete, prefix+service.SeedanceArkTasksPath+"/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
 	}
 	rootRoute(http.MethodPost, "/responses", bodyLimit, responsesHandler)
 	rootRoute(http.MethodPost, "/responses/*subpath", bodyLimit, guardResponsesSubpath(responsesHandler))

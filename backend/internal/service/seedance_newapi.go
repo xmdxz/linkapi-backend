@@ -13,25 +13,24 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
 var (
-	ErrSeedanceNotFound    = errors.New("video not found")
-	ErrSeedanceUnavailable = errors.New("Seedance is temporarily unavailable")
-	ErrSeedanceForbidden   = errors.New("Seedance is unavailable for this group")
-	ErrSeedanceQuota       = errors.New("insufficient available balance or quota for this video")
-	ErrSeedanceConflict    = errors.New("request identifier already used with different inputs")
-	ErrSeedanceTooLarge    = errors.New("video request exceeds 64 MiB")
-	ErrSeedanceNotReady    = errors.New("video content is not ready")
-	ErrSeedanceBusy        = errors.New("Seedance upstream is at its concurrency limit")
+	ErrSeedanceNotFound         = errors.New("video not found")
+	ErrSeedanceUnavailable      = errors.New("Seedance is temporarily unavailable")
+	ErrSeedanceForbidden        = errors.New("Seedance is unavailable for this group")
+	ErrSeedanceQuota            = errors.New("insufficient available balance or quota for this video")
+	ErrSeedanceConflict         = errors.New("request identifier already used with different inputs")
+	ErrSeedanceTooLarge         = errors.New("video request exceeds 64 MiB")
+	ErrSeedanceNotReady         = errors.New("video content is not ready")
+	ErrSeedanceModelUnsupported = errors.New("model is not supported by the configured Seedance upstream account")
+	ErrSeedancePriceMissing     = errors.New("configure a positive per-second video price for this model and resolution in the channel")
 )
 
 const (
@@ -48,6 +47,8 @@ type SeedanceTask struct {
 	ID               string
 	UpstreamID       string
 	BaseURL          string
+	Model            string
+	UpstreamModel    string
 	PayloadHash      string
 	ClientRequestID  string
 	UserID           int64
@@ -60,11 +61,14 @@ type SeedanceTask struct {
 	HasKeyRateLimits bool
 	HasAccountQuota  bool
 	Price            decimal.Decimal
+	SupplierPrice    *decimal.Decimal `json:",omitempty"`
 	Rate             decimal.Decimal
 	AccountRate      float64
 	ReservedUnits    int64
 	ReferenceVideos  int
 	Resolution       string
+	InboundEndpoint  string
+	ClientIP         string `json:",omitempty"`
 	Size             string
 	Seconds          int
 	Status           string
@@ -73,6 +77,13 @@ type SeedanceTask struct {
 	CreatedAt        time.Time
 	CompletedAt      time.Time
 	Revision         uint64
+}
+
+func (t *SeedanceTask) RequestedModel() string {
+	if t.Model != "" {
+		return t.Model
+	}
+	return SeedanceModel
 }
 
 type SeedanceTaskStore interface {
@@ -88,7 +99,6 @@ type SeedanceBillingRepository interface {
 }
 
 type SeedanceService struct {
-	cfg     config.SeedanceConfig
 	gateway *OpenAIGatewayService
 	keys    *APIKeyService
 	store   SeedanceTaskStore
@@ -97,8 +107,8 @@ type SeedanceService struct {
 	done    chan struct{}
 }
 
-func NewSeedanceService(cfg *config.Config, gateway *OpenAIGatewayService, keys *APIKeyService, store SeedanceTaskStore, billing SeedanceBillingRepository) *SeedanceService {
-	return &SeedanceService{cfg: cfg.Seedance, gateway: gateway, keys: keys, store: store, billing: billing}
+func NewSeedanceService(gateway *OpenAIGatewayService, keys *APIKeyService, store SeedanceTaskStore, billing SeedanceBillingRepository) *SeedanceService {
+	return &SeedanceService{gateway: gateway, keys: keys, store: store, billing: billing}
 }
 
 func (s *SeedanceService) Start() {
@@ -127,16 +137,6 @@ func (s *SeedanceService) Stop() {
 
 func IsSeedanceTaskID(id string) bool {
 	return strings.HasPrefix(id, SeedanceTaskPrefix)
-}
-
-func (s *SeedanceService) AccountID(key *APIKey) (int64, error) {
-	if s == nil || !s.cfg.Enabled() {
-		return 0, ErrSeedanceUnavailable
-	}
-	if key.Group == nil || key.Group.ID != s.cfg.GroupID {
-		return 0, ErrSeedanceForbidden
-	}
-	return s.cfg.AccountID, nil
 }
 
 func (s *SeedanceService) Get(ctx context.Context, id string, key *APIKey) (*SeedanceTask, error) {
@@ -182,10 +182,9 @@ func (s *SeedanceService) Reconcile(ctx context.Context, id, upstreamID string, 
 	return task, s.store.Update(ctx, task, time.Now())
 }
 
-func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubscription, req *SeedanceRequest) (*SeedanceTask, error) {
-	accountID, err := s.AccountID(key)
-	if err != nil {
-		return nil, err
+func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubscription, req *SeedanceRequest, selected *Account, routingModel string) (*SeedanceTask, error) {
+	if key == nil || key.Group == nil || key.GroupID == nil || !GroupAllowsImageGeneration(key.Group) {
+		return nil, ErrSeedanceForbidden
 	}
 	id := SeedanceTaskPrefix + uuid.NewString()
 	if req.ClientRequestID != "" {
@@ -202,34 +201,54 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		return nil, ErrSeedanceTooLarge
 	}
 	payloadHash := HashUsageRequestPayload(body)
+	if !req.ReferenceSecondsEstimate.IsZero() {
+		payloadHash = HashUsageRequestPayload([]byte(payloadHash + ":" + req.ReferenceSecondsEstimate.String()))
+	}
 	if existing, err := s.store.Get(ctx, id); existing != nil || err != nil {
 		return seedanceReplay(existing, err, key, payloadHash)
 	}
 
-	account, base, err := s.account(ctx, accountID)
-	if err != nil || !account.IsSchedulable() || !slices.Contains(account.GroupIDs, s.cfg.GroupID) {
+	if !selected.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedanceNewAPI) {
 		return nil, ErrSeedanceUnavailable
 	}
-	slot, err := s.gateway.concurrencyService.AcquireAccountSlot(ctx, account.ID, account.Concurrency)
+	account, base, err := s.account(ctx, selected.ID)
+	if err != nil || !account.IsSchedulable() || !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedanceNewAPI) ||
+		!s.gateway.openAIAccountMatchesSchedulingGroup(account, key.GroupID) {
+		return nil, ErrSeedanceUnavailable
+	}
+	if !account.IsModelSupported(routingModel) {
+		return nil, ErrSeedanceModelUnsupported
+	}
+	upstreamModel := account.GetMappedModel(routingModel)
+	if current, _ := seedanceString(req.fields["model"]); upstreamModel != current {
+		req.fields["model"] = seedanceJSON(upstreamModel)
+		body, err = json.Marshal(req.fields)
+		if err != nil {
+			return nil, err
+		}
+		if len(body) > SeedanceBodyLimit {
+			return nil, ErrSeedanceTooLarge
+		}
+	}
+	price, err := s.channelPrice(ctx, *key.GroupID, req.Model, routingModel, upstreamModel, req.Resolution)
 	if err != nil {
 		return nil, err
 	}
-	if !slot.Acquired {
-		return nil, ErrSeedanceBusy
+	supplierPrice, err := s.supplierPrice(ctx, key.Group.ID, account, upstreamModel, req.Resolution, price)
+	if err != nil {
+		return nil, err
 	}
-	defer slot.ReleaseFunc()
-	price, err := decimal.NewFromString(s.cfg.Prices()[req.Resolution])
 	baseRate := s.gateway.ResolveUserGroupRateMultiplier(ctx, key.UserID, key.Group.ID, key.Group.RateMultiplier)
 	rate := resolveVideoRateMultiplier(key, baseRate)
-	if err != nil || !price.IsPositive() || rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+	if rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return nil, ErrSeedanceUnavailable
 	}
 	task := &SeedanceTask{
-		ID: id, BaseURL: base, PayloadHash: payloadHash, ClientRequestID: req.ClientRequestID,
-		UserID: key.UserID, KeyID: key.ID, GroupID: key.Group.ID, AccountID: accountID, QuotaPlatform: QuotaPlatform(ctx, key),
-		Price: price, Rate: decimal.NewFromFloat(rate), AccountRate: account.BillingRateMultiplier(),
+		ID: id, BaseURL: base, Model: req.Model, UpstreamModel: upstreamModel, PayloadHash: payloadHash, ClientRequestID: req.ClientRequestID,
+		UserID: key.UserID, KeyID: key.ID, GroupID: key.Group.ID, AccountID: account.ID, QuotaPlatform: QuotaPlatform(ctx, key),
+		Price: price, SupplierPrice: &supplierPrice, Rate: decimal.NewFromFloat(rate), AccountRate: account.BillingRateMultiplier(),
 		HasAccountQuota: account.HasAnyQuotaLimit(), ReferenceVideos: req.ReferenceVideos,
-		Resolution: req.Resolution, Size: req.Size, Seconds: req.Seconds, CreatedAt: time.Now().UTC(), Status: "submitting",
+		Resolution: req.Resolution, InboundEndpoint: req.InboundEndpoint, ClientIP: req.ClientIP, Size: req.Size, Seconds: req.Seconds, CreatedAt: time.Now().UTC(), Status: "submitting",
 	}
 	if key.Group.IsSubscriptionType() {
 		if sub == nil {
@@ -237,13 +256,8 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		}
 		task.SubscriptionID = &sub.ID
 	}
-	// The final output can differ from the requested duration. Reserve the
-	// maximum allowed metering amount while the async task is outstanding.
-	maxSeconds := decimal.NewFromInt(30)
-	if req.ReferenceVideos > 0 {
-		maxSeconds = maxSeconds.Add(decimal.New(302, -1))
-	}
-	units := maxSeconds.Mul(task.Price).Mul(task.Rate).Shift(UsageBillingMonetaryScale).Ceil()
+	reservedSeconds := decimal.NewFromInt(int64(req.Seconds)).Add(req.ReferenceSecondsEstimate)
+	units := reservedSeconds.Mul(task.Price).Mul(task.Rate).Shift(UsageBillingMonetaryScale).Ceil()
 	if units.GreaterThan(decimal.NewFromInt(math.MaxInt64)) {
 		return nil, ErrSeedanceUnavailable
 	}
@@ -306,6 +320,58 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		return s.Get(saveCtx, id, key)
 	}
 	return task, nil
+}
+
+func (s *SeedanceService) channelPrice(ctx context.Context, groupID int64, requested, mapped, upstream, resolution string) (decimal.Decimal, error) {
+	channels := s.gateway.channelService
+	if channels == nil {
+		return decimal.Zero, ErrSeedancePriceMissing
+	}
+	billingModel := upstream
+	switch channels.ResolveChannelMapping(ctx, groupID, requested).BillingModelSource {
+	case BillingModelSourceRequested:
+		billingModel = requested
+	case BillingModelSourceChannelMapped:
+		if mapped != "" && mapped != requested {
+			billingModel = mapped
+		}
+	}
+	return seedanceVideoTierPrice(channels.GetChannelModelPricing(ctx, groupID, billingModel), resolution)
+}
+
+func seedanceVideoTierPrice(pricing *ChannelModelPricing, resolution string) (decimal.Decimal, error) {
+	if pricing == nil || pricing.BillingMode != BillingModeVideo {
+		return decimal.Zero, ErrSeedancePriceMissing
+	}
+	price := pricing.PerRequestPrice
+	if tier := pricing.GetTierByLabel(resolution); tier != nil && tier.PerRequestPrice != nil {
+		price = tier.PerRequestPrice
+	}
+	if price == nil || *price <= 0 || math.IsNaN(*price) || math.IsInf(*price, 0) {
+		return decimal.Zero, ErrSeedancePriceMissing
+	}
+	return decimal.NewFromFloat(*price), nil
+}
+
+func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, account *Account, model, resolution string, salePrice decimal.Decimal) (decimal.Decimal, error) {
+	channel, err := s.gateway.channelService.GetChannelForGroup(ctx, groupID)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if channel != nil {
+		for _, rule := range channel.AccountStatsPricingRules {
+			if !matchAccountStatsRule(&rule, account.ID, groupID) {
+				continue
+			}
+			if pricing := findPricingForModel(rule.Pricing, account.Platform, strings.ToLower(model)); pricing != nil {
+				return seedanceVideoTierPrice(pricing, resolution)
+			}
+		}
+		if channel.ApplyPricingToAccountStats {
+			return salePrice, nil
+		}
+	}
+	return seedanceCost[resolution], nil
 }
 
 func seedanceReplay(task *SeedanceTask, err error, key *APIKey, payloadHash string) (*SeedanceTask, error) {

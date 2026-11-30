@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from '../client'
-import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
+import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType, VideoUsageCostDetails } from '@/types'
 import type { EndpointStat } from '@/types'
 
 // ==================== Types ====================
@@ -207,11 +207,23 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
   return data
 }
 
+export async function getVideoDownload(id: number): Promise<{ download_path: string }> {
+  const { data } = await apiClient.get<{ download_path: string }>(`/admin/usage/${id}/video-download`)
+  return data
+}
+
+export async function getVideoCostDetails(id: number): Promise<VideoUsageCostDetails> {
+  const { data } = await apiClient.get<VideoUsageCostDetails>(`/admin/usage/${id}/video-cost-details`)
+  return data
+}
+
 export const adminUsageAPI = {
   list,
   getStats,
   searchUsers,
   searchApiKeys,
+  getVideoDownload,
+  getVideoCostDetails,
   listCleanupTasks,
   createCleanupTask,
   cancelCleanupTask

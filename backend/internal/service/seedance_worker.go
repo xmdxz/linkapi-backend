@@ -16,7 +16,7 @@ import (
 func (s *SeedanceService) pollDue(ctx context.Context) {
 	ids, err := s.store.Due(ctx, time.Now(), 16)
 	if err != nil {
-		if ctx.Err() == nil && s.cfg.Enabled() {
+		if ctx.Err() == nil {
 			slog.Warn("Could not read Seedance polling queue")
 		}
 		return
@@ -137,15 +137,20 @@ func (s *SeedanceService) settle(ctx context.Context, task *SeedanceTask) error 
 	}
 	seconds := decimal.NewFromInt(int64(task.Usage.Seconds)).Add(reference)
 	sale := seconds.Mul(task.Price)
-	supplierCost := seconds.Mul(seedanceCost[task.Resolution])
+	supplierPrice := seedanceCost[task.Resolution]
+	if task.SupplierPrice != nil {
+		supplierPrice = *task.SupplierPrice
+	}
+	supplierCost := seconds.Mul(supplierPrice)
 	total := seedanceMoney(sale)
 	actual := seedanceMoney(sale.Mul(task.Rate))
 	accountCost := seedanceMoney(supplierCost)
 	accountQuota := seedanceMoney(supplierCost.Mul(decimal.NewFromFloat(task.AccountRate)))
+	model := task.RequestedModel()
 
 	cmd := &UsageBillingCommand{
 		RequestID: task.ID, APIKeyID: task.KeyID, UserID: task.UserID, AccountID: task.AccountID,
-		RequestPayloadHash: task.PayloadHash, AccountType: AccountTypeAPIKey, Model: SeedanceModel,
+		RequestPayloadHash: task.PayloadHash, AccountType: AccountTypeAPIKey, Model: model,
 		MediaType: "video", BillingType: BillingTypeBalance, BalanceCost: actual,
 	}
 	if task.SubscriptionID != nil {
@@ -162,14 +167,25 @@ func (s *SeedanceService) settle(ctx context.Context, task *SeedanceTask) error 
 		cmd.AccountQuotaCost = accountQuota
 	}
 	route, mode := "/v1/videos", string(BillingModeVideo)
+	inbound := task.InboundEndpoint
+	if inbound == "" {
+		inbound = route
+	}
 	multiplier, _ := task.Rate.Float64()
 	log := &UsageLog{
 		RequestID: task.ID, APIKeyID: task.KeyID, UserID: task.UserID, AccountID: task.AccountID,
-		Model: SeedanceModel, RequestedModel: SeedanceModel, GroupID: &task.GroupID, SubscriptionID: task.SubscriptionID,
+		Model: model, RequestedModel: model, GroupID: &task.GroupID, SubscriptionID: task.SubscriptionID,
 		TotalCost: total, ActualCost: actual, RateMultiplier: multiplier, AccountRateMultiplier: &task.AccountRate,
 		AccountStatsCost: &accountCost, BillingType: cmd.BillingType, BillingMode: &mode, RequestType: RequestTypeSync,
 		VideoCount: 1, VideoResolution: &task.Resolution, VideoDurationSeconds: &task.Usage.Seconds,
-		InboundEndpoint: &route, UpstreamEndpoint: &route, CreatedAt: task.CompletedAt,
+		InboundEndpoint: &inbound, UpstreamEndpoint: &route, IPAddress: optionalTrimmedStringPtr(task.ClientIP), CreatedAt: task.CompletedAt,
+	}
+	if task.UpstreamModel != "" && task.UpstreamModel != model {
+		log.UpstreamModel = &task.UpstreamModel
+	}
+	if !task.CreatedAt.IsZero() && task.CompletedAt.After(task.CreatedAt) {
+		durationMs := int(task.CompletedAt.Sub(task.CreatedAt).Milliseconds())
+		log.DurationMs = &durationMs
 	}
 	result, err := s.billing.ApplyWithUsageLog(ctx, cmd, log)
 	if err != nil {

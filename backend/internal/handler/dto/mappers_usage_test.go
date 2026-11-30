@@ -305,6 +305,20 @@ func TestUsageLogFromService_IncludesImageBillingMetadataForUserAndAdmin(t *test
 	}
 }
 
+func TestUsageLogFromService_IncludesVideoUsageForUserAndAdmin(t *testing.T) {
+	t.Parallel()
+
+	resolution, seconds, durationMs := "720p", 4, 125000
+	log := &service.UsageLog{VideoCount: 1, VideoResolution: &resolution, VideoDurationSeconds: &seconds, DurationMs: &durationMs}
+	for _, got := range []*UsageLog{UsageLogFromService(log), &UsageLogFromServiceAdmin(log).UsageLog} {
+		require.Equal(t, 1, got.VideoCount)
+		require.Equal(t, &resolution, got.VideoResolution)
+		require.Equal(t, &seconds, got.VideoDurationSeconds)
+		require.Equal(t, &durationMs, got.DurationMs)
+		require.Nil(t, got.FirstTokenMs)
+	}
+}
+
 func TestUsageLogFromService_PreservesHistoricalMissingImageSize(t *testing.T) {
 	t.Parallel()
 

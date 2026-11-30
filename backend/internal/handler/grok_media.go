@@ -174,16 +174,31 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 
 	// 余额模式在途预留（与计费同口径估算；计费任务扣减余额缓存后才释放）。
-	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, routingModel, requestInfo, body))
-	if inflightErr != nil {
-		status, code, message, retryAfter := billingErrorDetails(inflightErr)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
+	reserveBalance := func() (func(), bool) {
+		done, err := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, routingModel, requestInfo, body))
+		if err != nil {
+			status, code, message, retryAfter := billingErrorDetails(err)
+			if retryAfter > 0 {
+				c.Header("Retry-After", strconv.Itoa(retryAfter))
+			}
+			h.errorResponse(c, status, code, message)
+			return nil, false
 		}
-		h.errorResponse(c, status, code, message)
-		return
+		return done, true
 	}
-	defer inflightDone()
+	if endpoint != service.SeedanceEndpointCreate {
+		done, ok := reserveBalance()
+		if !ok {
+			return
+		}
+		defer done()
+	}
+	var arkReservation func()
+	defer func() {
+		if arkReservation != nil {
+			arkReservation()
+		}
+	}()
 
 	sessionSeed := body
 	if len(sessionSeed) == 0 && strings.TrimSpace(requestID) != "" {
@@ -379,6 +394,20 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		if slotResult != openAISlotAcquireOK {
 			return
 		}
+		if endpoint == service.SeedanceEndpointCreate {
+			if selection.Account.SupportsOpenAIEndpointCapability(service.OpenAIEndpointCapabilitySeedanceNewAPI) {
+				h.submitSeedanceArk(c, apiKey, subscription, selection.Account, requestModel, routingModel, body)
+				return
+			}
+			if arkReservation == nil {
+				var ok bool
+				arkReservation, ok = reserveBalance()
+				if !ok {
+					return
+				}
+				requestCtx = service.WithOpenAIProfitControlSuppressed(c.Request.Context())
+			}
+		}
 
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
 		forwardStart := time.Now()
@@ -558,6 +587,9 @@ func (h *OpenAIGatewayHandler) ensureGrokMediaAccountEligibility(ctx context.Con
 }
 
 func grokMediaRequiredCapability(endpoint service.GrokMediaEndpoint) service.OpenAIEndpointCapability {
+	if endpoint == service.SeedanceEndpointCreate {
+		return service.OpenAIEndpointCapabilitySeedanceCreate
+	}
 	if endpoint.IsSeedance() {
 		return service.OpenAIEndpointCapabilitySeedance
 	}
