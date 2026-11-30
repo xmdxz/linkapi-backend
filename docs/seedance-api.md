@@ -9,22 +9,18 @@
 - 下载按需向上游发起请求并流式转发，不预下载或保存视频。Ark 兼容响应的签名下载链接优先使用后台「API 端点地址」（须为 HTTPS），未设置时使用查询请求的 Host。反代须保留公网 Host 或明确配置 API 端点地址，并且不记录 `/v1/seedance/download/` 的查询串。
 - 任务归属用户和完整管理员可从各自的「使用记录」获取短时下载链接；管理端仅向有权限的管理员签发，受限管理密钥不开放。用量显示实际分辨率、成片秒数和提交到取得最终结果的总耗时，不使用首字或 TPS 指标。
 
-### 上游待对齐清单
+### NewAPI 兼容边界
 
-对照供应商 `SD2.5.js`（v1.0.24）和[火山方舟中国站 Seedance 2.5 创建任务文档](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh)。下表是当前供应商公开协议未暴露的能力，不代表其内部模型不支持。
+以下限制依据供应商示例 `SD2.5.js` v1.0.24 的公开协议整理。变更适配时按上游交付协议复核。
 
-| 类别 | 请供应商开放或确认 |
+| 类别 | 已知范围 |
 | --- | --- |
-| 自动时长 | 支持 `duration:-1`（Ark 默认），并在提交或查询中返回可用于预占的时长信息、在完成时返回最终计费秒数。现只接受 4–30 秒整数。 |
-| 全模态任务类型 | 支持 `omni_reference_task_type: reference / edit / extend` 及对应校验。现有 `mode:"reference"` 只校验输入组合，不会透传官方子类型；请另确认隐式视频编辑、延长的支持范围及约束。 |
-| 音频 | 支持 `generate_audio:false`（无声输出），以及只传参考音频、不附提示词或视觉素材。 |
-| 成品 | 支持旗舰版 `resolution:"4k"`、`output_format:"mov"`、`watermark:true/false`（并确认默认是否无水印）、`return_last_frame:true` 及尾帧图的下载地址。 |
-| 图片输入 | 内联 Base64 目前只接受 PNG、JPEG、GIF；请补齐或确认 Ark 文档列出的 WebP、BMP、TIFF、HEIC、HEIF，另确认公网 URL 输入是否已有这些格式的支持。 |
-| 样片 | 支持 `draft:true`，以及提交 `content[].type:"draft_task"` 和样片 ID 生成正式视频。 |
-| 任务控制 | 支持 `callback_url`、`execution_expires_after`、`priority`、`safety_identifier`，以及方舟的列表、取消／删除接口和对应状态语义。 |
-| 素材和查询结果 | 确认是否支持方舟素材库 `asset://<ASSET_ID>` 及其归属、授权和标识格式；现有上游 `asset_id` 不能视为所有方舟素材 ID 通用。若能开放，提供方舟 token 用量和官方签名直链，并说明链接期限；当前公开接口提供按秒用量和受鉴权的成品下载端点，本站已提供自己的可直下链接。 |
-
-`tools.web_search` 出现在方舟通用创建文档中，但该条没有明确 Seedance 2.5 的适用性，未列为已确认的 2.5 差项。
+| 时长 | 4–30 秒整数。Ark 自动时长 `duration:-1` 不可用。 |
+| 全模态 | `mode:"reference"` 校验参考素材组合，Ark 的 `omni_reference_task_type` 子类型不可用。 |
+| 音频与成品 | 输出有声 MP4，分辨率支持 480p、720p 和 1080p。仅有参考音频时需提示词。4K、MOV、水印设置和尾帧提取不可用。 |
+| 图片输入 | 内联 Base64 支持 PNG、JPEG、GIF。供应商 `asset_id` 与 Ark 素材库标识的兼容性未确认。 |
+| 任务控制 | 提供提交、查询及成品下载。样片、回调、列表和取消／删除不可用。 |
+| 查询与下载 | 以按秒用量作为结算依据。Ark 兼容入口返回本站签名下载链接，视频入口通过同一把 Key 下载。 |
 
 ## 原生 Ark 配置
 

@@ -138,7 +138,7 @@ func (a *Agent) DiscoverReleases(ctx context.Context) {
 			log.Printf("custom release discovery: %s", err)
 		}
 		auditCtx, stopAudit := context.WithTimeout(ctx, time.Minute)
-		if err := a.discovery.workflowHistory(auditCtx, a.cfg.ReleaseSource, a.recordEvents); err != nil && ctx.Err() == nil {
+		if err := a.discovery.workflowHistory(auditCtx, a.cfg.ReleaseSource, a.cfg.ActionsSince, a.recordEvents); err != nil && ctx.Err() == nil {
 			log.Print("could not refresh GitHub Actions release history")
 		}
 		stopAudit()

@@ -56,7 +56,7 @@ var workflowSteps = map[string]string{
 
 var advisoryCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 
-func (d releaseDiscovery) workflowHistory(ctx context.Context, repo string, record func(...Event)) error {
+func (d releaseDiscovery) workflowHistory(ctx context.Context, repo string, since time.Time, record func(...Event)) error {
 	var historyErr error
 	for _, workflow := range []string{"custom-release.yml", "backend-ci.yml", "check-upstream-release.yml"} {
 		var runs struct {
@@ -82,7 +82,7 @@ func (d releaseDiscovery) workflowHistory(ctx context.Context, repo string, reco
 			formal := workflow == "custom-release.yml"
 			upstream := workflow == "check-upstream-release.yml"
 			version := strings.TrimPrefix(strings.TrimPrefix(run.Ref, "refs/tags/"), "v")
-			if run.ID <= 0 || run.Attempt <= 0 || (formal && (run.Event != "push" || !milestoneVersion(version))) ||
+			if run.ID <= 0 || run.Attempt <= 0 || run.CreatedAt.Before(since) || (formal && (run.Event != "push" || !milestoneVersion(version))) ||
 				(upstream && (run.Ref != productionBranch || (run.Event != "schedule" && run.Event != "workflow_dispatch"))) {
 				continue
 			}

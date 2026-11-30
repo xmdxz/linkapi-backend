@@ -16,19 +16,20 @@ import (
 // HostConfig is loaded on the host. Its state and release files must be
 // writable only by the operators of this Compose deployment.
 type HostConfig struct {
-	SocketPath        string   `json:"socket_path"`
-	SocketGID         int      `json:"socket_gid"`
-	StateDir          string   `json:"state_dir"`
-	ManifestPath      string   `json:"manifest_path"`
-	ReleaseSource     string   `json:"release_source,omitempty"`
-	UpstreamCheckPath string   `json:"upstream_check_path,omitempty"`
-	ImageRepository   string   `json:"image_repository"`
-	ProjectDir        string   `json:"project_dir"`
-	ProjectName       string   `json:"project_name"`
-	ServiceName       string   `json:"service_name,omitempty"`
-	ComposeFiles      []string `json:"compose_files"`
-	EnvFile           string   `json:"env_file,omitempty"`
-	HealthPort        int      `json:"health_port"`
+	SocketPath        string    `json:"socket_path"`
+	SocketGID         int       `json:"socket_gid"`
+	StateDir          string    `json:"state_dir"`
+	ManifestPath      string    `json:"manifest_path"`
+	ReleaseSource     string    `json:"release_source,omitempty"`
+	ActionsSince      time.Time `json:"actions_since,omitempty"`
+	UpstreamCheckPath string    `json:"upstream_check_path,omitempty"`
+	ImageRepository   string    `json:"image_repository"`
+	ProjectDir        string    `json:"project_dir"`
+	ProjectName       string    `json:"project_name"`
+	ServiceName       string    `json:"service_name,omitempty"`
+	ComposeFiles      []string  `json:"compose_files"`
+	EnvFile           string    `json:"env_file,omitempty"`
+	HealthPort        int       `json:"health_port"`
 }
 
 func (c HostConfig) Validate() error {
