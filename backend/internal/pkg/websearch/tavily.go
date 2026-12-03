@@ -39,9 +39,13 @@ func (t *TavilyProvider) Search(ctx context.Context, req SearchRequest) (*Search
 	}
 
 	payload := tavilyRequest{
-		Query:       req.Query,
-		MaxResults:  maxResults,
-		SearchDepth: tavilySearchDepthBasic,
+		Query:          req.Query,
+		MaxResults:     maxResults,
+		SearchDepth:    tavilySearchDepthBasic,
+		IncludeDomains: req.Domains,
+	}
+	if req.RecencyDays > 0 {
+		payload.StartDate, _ = searchDateRange(req.RecencyDays)
 	}
 
 	bodyBytes, err := json.Marshal(payload)
@@ -90,9 +94,11 @@ func (t *TavilyProvider) Search(ctx context.Context, req SearchRequest) (*Search
 }
 
 type tavilyRequest struct {
-	Query       string `json:"query"`
-	MaxResults  int    `json:"max_results"`
-	SearchDepth string `json:"search_depth"`
+	Query          string   `json:"query"`
+	MaxResults     int      `json:"max_results"`
+	SearchDepth    string   `json:"search_depth"`
+	IncludeDomains []string `json:"include_domains,omitempty"`
+	StartDate      string   `json:"start_date,omitempty"`
 }
 
 type tavilyResponse struct {

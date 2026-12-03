@@ -997,7 +997,14 @@ func (s *ChannelService) applyUpdateInput(ctx context.Context, channel *Channel,
 		channel.BillingModelSource = input.BillingModelSource
 	}
 	if input.FeaturesConfig != nil {
-		channel.FeaturesConfig = mergeWebSearchEmulationDimensions(channel.FeaturesConfig, input.FeaturesConfig)
+		features := mergeWebSearchEmulationDimensions(channel.FeaturesConfig, input.FeaturesConfig)
+		if previous, exists := channel.FeaturesConfig[featureKeyCodexAlphaSearchGroups]; exists {
+			if _, replaced := features[featureKeyCodexAlphaSearchGroups]; !replaced {
+				features = deepCopyFeaturesConfig(features)
+				features[featureKeyCodexAlphaSearchGroups] = previous
+			}
+		}
+		channel.FeaturesConfig = features
 	}
 	if input.ApplyPricingToAccountStats != nil {
 		channel.ApplyPricingToAccountStats = *input.ApplyPricingToAccountStats

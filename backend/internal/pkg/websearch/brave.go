@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -47,8 +48,16 @@ func (b *BraveProvider) Search(ctx context.Context, req SearchRequest) (*SearchR
 
 	u := *braveSearchURL // copy the pre-parsed URL
 	q := u.Query()
-	q.Set("q", req.Query)
+	query := req.Query
+	if len(req.Domains) > 0 {
+		query = "(" + query + ") (site:" + strings.Join(req.Domains, " OR site:") + ")"
+	}
+	q.Set("q", query)
 	q.Set("count", strconv.Itoa(count))
+	if req.RecencyDays > 0 {
+		startDate, endDate := searchDateRange(req.RecencyDays)
+		q.Set("freshness", startDate+"to"+endDate)
+	}
 	u.RawQuery = q.Encode()
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)

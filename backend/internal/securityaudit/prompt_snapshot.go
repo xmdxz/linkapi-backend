@@ -106,6 +106,21 @@ func extractProtocolSegments(protocol string, document any) []promptSegment {
 		return append(extractInstructions(root["instructions"]), extractResponses(root["input"])...)
 	case "openai_images", "grok_media", "media", "images":
 		return userPromptSegments(extractMediaPrompts(root))
+	case "openai_alpha_search":
+		segments := extractResponses(root["input"])
+		commands, _ := root["commands"].(map[string]any)
+		queries, _ := commands["search_query"].([]any)
+		var texts []string
+		for _, query := range queries {
+			entry, _ := query.(map[string]any)
+			if text := stringValue(entry["q"]); strings.TrimSpace(text) != "" {
+				texts = append(texts, text)
+			}
+		}
+		if len(texts) == 0 {
+			return segments
+		}
+		return append(segments, userPromptSegments([]string{strings.Join(texts, "\n")})...)
 	case "typesafe_systemone":
 		return extractSystemOneSegments(root)
 	default:

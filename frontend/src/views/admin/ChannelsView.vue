@@ -355,6 +355,16 @@
               </div>
             </div>
 
+            <div v-if="section.platform === 'openai'" class="space-y-2 border-t border-gray-200 pt-3 dark:border-dark-600">
+              <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('admin.channels.form.codexAlphaSearch') }}</h4>
+              <p class="text-[11px] text-gray-500 dark:text-gray-400">{{ t('admin.channels.form.codexAlphaSearchHint') }}</p>
+              <p v-if="!webSearchGlobalEnabled" class="text-[11px] text-amber-600 dark:text-amber-400">{{ t('admin.channels.form.codexAlphaSearchUnavailable') }}</p>
+              <label v-for="group in getGroupsForPlatform(section.platform).filter(group => section.group_ids.includes(group.id))" :key="`codex-search-${group.id}`" class="flex items-center gap-2 text-xs">
+                <input v-model="section.codex_alpha_search_groups" type="checkbox" :value="group.id" class="h-3.5 w-3.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+                {{ group.name }}
+              </label>
+            </div>
+
             <!-- Codex Image Generation Bridge (OpenAI only) -->
             <div v-if="section.platform === 'openai'" class="border-t border-gray-200 pt-3 dark:border-dark-600">
               <div class="flex items-center justify-between gap-4">
@@ -717,6 +727,7 @@ interface PlatformSection {
   model_mapping: Record<string, string>
   model_pricing: PricingFormEntry[]
   web_search_emulation: boolean
+  codex_alpha_search_groups: number[]
   codex_image_generation_bridge: boolean
   bedrock_cc_compat: boolean
   account_stats_pricing_rules: FormPricingRule[]
@@ -819,6 +830,7 @@ function addPlatformSection(platform: GroupPlatform) {
     model_mapping: {},
     model_pricing: [],
     web_search_emulation: false,
+    codex_alpha_search_groups: [],
     codex_image_generation_bridge: false,
     bedrock_cc_compat: false,
     account_stats_pricing_rules: [],
@@ -882,6 +894,7 @@ function toggleGroupInSection(sectionIdx: number, groupId: number) {
   const idx = section.group_ids.indexOf(groupId)
   if (idx >= 0) {
     section.group_ids.splice(idx, 1)
+    section.codex_alpha_search_groups = section.codex_alpha_search_groups.filter(id => id !== groupId)
   } else {
     section.group_ids.push(groupId)
   }
@@ -1188,6 +1201,12 @@ function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[
     }
   }
   const uniqueGroupIds = Array.from(new Set(group_ids))
+  const openaiSection = form.platforms.find(section => section.platform === 'openai' && section.enabled)
+  featuresConfig.codex_alpha_search_groups = Object.fromEntries(
+    (openaiSection?.codex_alpha_search_groups ?? [])
+      .filter(id => openaiSection?.group_ids.includes(id))
+      .map(id => [id, true])
+  )
 
   // Collect web_search_emulation（whitelist platforms only: the UI is the single
   // source of truth, so every whitelisted section is written explicitly — false
@@ -1299,6 +1318,9 @@ function apiToForm(channel: Channel): PlatformSection[] {
       model_mapping: { ...mapping },
       model_pricing: pricing,
       web_search_emulation: webSearchEnabled,
+      codex_alpha_search_groups: platform === 'openai'
+        ? groupIds.filter(id => (fc?.codex_alpha_search_groups as Record<string, unknown> | undefined)?.[id] === true)
+        : [],
       codex_image_generation_bridge: codexImageGenerationBridgeEnabled,
       bedrock_cc_compat: bedrockCCCompatEnabled,
       account_stats_pricing_rules: [],

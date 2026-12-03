@@ -100,14 +100,28 @@ func (m *Manager) SearchWithBestProvider(ctx context.Context, req SearchRequest)
 	selected := m.selectByQuotaWeight(ctx, candidates)
 
 	for _, cfg := range selected {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
 		allowed, incremented := m.tryReserveQuota(ctx, cfg)
 		if !allowed {
 			continue
 		}
-		resp, err := m.executeSearch(ctx, cfg, req)
+		attemptCtx := ctx
+		cancel := func() {}
+		if req.AttemptTimeout > 0 {
+			attemptCtx, cancel = context.WithTimeout(ctx, req.AttemptTimeout)
+		}
+		resp, err := m.executeSearch(attemptCtx, cfg, req)
+		cancel()
 		if err != nil {
 			if incremented {
-				m.rollbackQuota(ctx, cfg)
+				rollbackCtx, done := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+				m.rollbackQuota(rollbackCtx, cfg)
+				done()
+			}
+			if ctx.Err() != nil {
+				return nil, "", ctx.Err()
 			}
 			if isProxyError(err) {
 				m.markProxyUnavailable(ctx, cfg, req.ProxyURL)
@@ -120,12 +134,10 @@ func (m *Manager) SearchWithBestProvider(ctx context.Context, req SearchRequest)
 				}
 				// Provider-specific proxy failed — try the next provider which
 				// may use a different (or no) proxy.
-				slog.Warn("websearch: provider proxy error, trying next provider",
-					"provider", cfg.Type, "error", err)
+				slog.Warn("websearch: provider proxy error, trying next provider", "provider", cfg.Type)
 				continue
 			}
-			slog.Warn("websearch: provider search failed",
-				"provider", cfg.Type, "error", err)
+			slog.Warn("websearch: provider search failed", "provider", cfg.Type)
 			continue
 		}
 		return resp, cfg.Type, nil

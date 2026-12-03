@@ -82,7 +82,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	reqLog = reqLog.With(zap.String("model", requestedModel))
 	setOpsRequestContext(c, requestedModel, false)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeSync))
-	if decision := h.checkSecurityAudit(c, reqLog, apiKey, subject, "openai_alpha_search", requestedModel, body); decision != nil && !decision.AllowNextStage {
+	if decision := h.checkSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIAlphaSearch, requestedModel, body); decision != nil && !decision.AllowNextStage {
 		h.openAISecurityAuditError(c, decision)
 		return
 	}
@@ -135,6 +135,26 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	//（记录路径经 service.OpenAIPricingAtFromContext 从请求 ctx 回读）。
 	asPricingCtx, _ := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
 	c.Request = c.Request.WithContext(asPricingCtx)
+
+	emulated, err := h.gatewayService.ShouldEmulateAlphaSearch(c.Request.Context(), apiKey.GroupID, requestedModel, body)
+	if err != nil {
+		status, code, message := service.AlphaSearchEmulationErrorDetails(err)
+		h.errorResponse(c, status, code, message)
+		return
+	}
+	if emulated {
+		result, account, err := h.gatewayService.ForwardEmulatedAlphaSearch(c.Request.Context(), c, body, requestedModel)
+		setActualUpstreamEndpoint(c, service.GetActualOpenAIUpstreamEndpoint(c))
+		if err != nil {
+			if !failoverClientGone(c) {
+				status, code, message := service.AlphaSearchEmulationErrorDetails(err)
+				h.errorResponse(c, status, code, message)
+			}
+			return
+		}
+		h.recordAlphaSearchUsage(c, apiKey, account, subscription, channelMapping, requestedModel, body, result, subject.UserID)
+		return
+	}
 
 	for {
 		selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
@@ -297,6 +317,9 @@ func (h *OpenAIGatewayHandler) recordAlphaSearchUsage(
 	requestPayloadHash := service.HashUsageRequestPayload(body)
 	inboundEndpoint := GetInboundEndpoint(c)
 	upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
+	if result.UpstreamEndpoint != "" {
+		upstreamEndpoint = result.UpstreamEndpoint
+	}
 	quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 	pricingAt := service.OpenAIPricingAtFromContext(c.Request.Context())
 

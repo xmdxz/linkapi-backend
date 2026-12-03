@@ -12,6 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCodexAlphaSearchBlockingSnapshotIncludesAllQueries(t *testing.T) {
+	snapshot, err := ExtractBlockingPromptSnapshot(Request{
+		Protocol: "openai_alpha_search",
+		Body:     []byte(`{"commands":{"search_query":[{"q":"first query"},{"q":"second query"}]}}`),
+	}, true)
+	if err != nil || !strings.Contains(snapshot.ScanText, "first query") || !strings.Contains(snapshot.ScanText, "second query") {
+		t.Fatalf("search terms missing from blocking snapshot: %v", err)
+	}
+}
+
 func TestExtractPromptSnapshotProtocols(t *testing.T) {
 	tests := []struct {
 		protocol, body, first string

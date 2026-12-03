@@ -61,6 +61,11 @@ func extractContentModerationInputCore(protocol string, body []byte, filterRemin
 		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, imagesPtr)
 	case ContentModerationProtocolOpenAIResponses:
 		collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, imagesPtr)
+	case ContentModerationProtocolOpenAIAlphaSearch:
+		collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, imagesPtr)
+		for _, query := range gjson.GetBytes(body, "commands.search_query").Array() {
+			moderationTextCollector{keywordParts: keywordParts}.addModerationText(&parts, query.Get("q").String())
+		}
 	case ContentModerationProtocolGemini:
 		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, imagesPtr)
 	case ContentModerationProtocolOpenAIImages:

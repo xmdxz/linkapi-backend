@@ -40,9 +40,14 @@ func (e *ExaProvider) Search(ctx context.Context, req SearchRequest) (*SearchRes
 
 	// Search type and highlight length are left to Exa's defaults.
 	payload := exaRequest{
-		Query:      req.Query,
-		NumResults: numResults,
-		Contents:   exaContents{Highlights: true},
+		Query:          req.Query,
+		NumResults:     numResults,
+		Contents:       exaContents{Highlights: true},
+		IncludeDomains: req.Domains,
+	}
+	if req.RecencyDays > 0 {
+		startDate, _ := searchDateRange(req.RecencyDays)
+		payload.StartPublishedDate = startDate + "T00:00:00.000Z"
 	}
 
 	bodyBytes, err := json.Marshal(payload)
@@ -91,9 +96,11 @@ func (e *ExaProvider) Search(ctx context.Context, req SearchRequest) (*SearchRes
 }
 
 type exaRequest struct {
-	Query      string      `json:"query"`
-	NumResults int         `json:"numResults"`
-	Contents   exaContents `json:"contents"`
+	Query              string      `json:"query"`
+	NumResults         int         `json:"numResults"`
+	Contents           exaContents `json:"contents"`
+	IncludeDomains     []string    `json:"includeDomains,omitempty"`
+	StartPublishedDate string      `json:"startPublishedDate,omitempty"`
 }
 
 type exaContents struct {
