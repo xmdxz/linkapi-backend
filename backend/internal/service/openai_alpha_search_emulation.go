@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	CodexAlphaSearchBillingPlatform  = "local_web_search"
 	featureKeyCodexAlphaSearchGroups = "codex_alpha_search_groups"
 	codexAlphaSearchBillingMarker    = "codex_alpha_search_billing"
 	codexAlphaSearchProviderEndpoint = "/internal/web-search"
@@ -78,7 +79,7 @@ func (s *OpenAIGatewayService) ShouldEmulateAlphaSearch(ctx context.Context, gro
 }
 
 func isCodexAlphaSearchBillingAccount(account *Account) bool {
-	return account != nil && account.Platform == "local_web_search" && account.Type == "internal" &&
+	return account != nil && account.Platform == CodexAlphaSearchBillingPlatform && account.Type == "internal" &&
 		account.Extra[codexAlphaSearchBillingMarker] == true
 }
 

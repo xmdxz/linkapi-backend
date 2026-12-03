@@ -1030,7 +1030,7 @@ func (r *accountRepository) List(ctx context.Context, params pagination.Paginati
 }
 
 func (r *accountRepository) accountListFilteredQuery(platform, accountType, status, search string, groupID int64, privacyMode string) *dbent.AccountQuery {
-	q := r.client.Account.Query()
+	q := r.client.Account.Query().Where(dbaccount.PlatformNEQ(service.CodexAlphaSearchBillingPlatform))
 
 	if platform != "" {
 		q = q.Where(dbaccount.PlatformEQ(platform))
