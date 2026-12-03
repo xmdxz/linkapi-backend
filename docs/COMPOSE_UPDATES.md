@@ -67,7 +67,7 @@ git push origin "refs/tags/$RELEASE_TAG"
 | 环境 | 应用 | 前端与更新 |
 | --- | --- | --- |
 | 生产 `ai.xhhyxx.online`、`api.xhhyxx.online` | `/opt/linkapi/compose.yml`，项目、服务和容器均为 `linkapi`，nginx 后端为 `127.0.0.1:8080` | nginx 提供独立前端。 `linkapi-updater.service` 发现正式 Release，配置在 `/etc/linkapi-updater/config.json`，状态在 `/var/lib/linkapi-updater`。 |
-| 测试 `ai-dev.xhhyxx.online` | `/opt/linkapi-dev/compose.yml`，项目 `linkapi-dev`，应用服务 `sub2api`，测试后端为 `127.0.0.1:8081` | 默认使用内嵌前端，独立前端按需预览。 `linkapi-dev-updater.service` 使用本地清单，GitHub Release 发现和宿主机跟版预检均停用。 |
+| 测试 `ai-dev.xhhyxx.online` | `/opt/linkapi-dev/compose.yml`，项目 `linkapi-dev`，应用服务 `sub2api`，测试后端为 `127.0.0.1:8081` | nginx 直接提供独立前端仓 `frontend-dev/dist/` 的构建产物。 `linkapi-dev-updater.service` 使用本地清单，GitHub Release 发现和宿主机跟版预检均停用。 |
 
 ### 日常发布
 

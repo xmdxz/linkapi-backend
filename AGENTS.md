@@ -15,17 +15,24 @@
 
 ## 测试环境运维
 
-`ai-dev.xhhyxx.online` 是常设测试环境，部署名 `linkapi-dev`，宿主机目录 `/opt/linkapi-dev`。默认由测试后端提供内嵌前端。独立前端按其仓库的预览流程接入同一测试后端，验收结束后恢复测试域名路由。测试代理使用本地清单，GitHub Release 自动发现和跟版预检定时器均停用。需要实机验收且环境未运行时，按以下顺序启动现有服务。
+### Docker 资源保护
+
+- 除用户明确提出的特殊要求外，禁止在宿主机新建 Docker 镜像或容器。开发和验收复用现有 `linkapi-dev` 的应用、PostgreSQL 和 Redis 三个容器及其数据卷。开发应用只保留一个镜像，统一使用 `linkapi-dev:latest`，不得为每次验收保留临时镜像或启动额外服务。
+- 官方回退容器 `sub2api`（ID `1297ccc877ce`）保持停止并原样保留。严禁启动、重建、删除该容器，严禁删除、重打标签或替换其官方镜像 `weishaw/sub2api:latest`（镜像 ID `sha256:905baf250580…`）。
+- 禁止停止、删除或手动重建生产的 `linkapi`、`sub2api-postgres`、`sub2api-redis`，禁止删除或替换其镜像。经用户授权的正式应用更新只走生产版本面板的更新流程。禁止对宿主机运行全局 Docker 清理命令。
+- 本项目固定保留七个容器：上述三个生产容器、一个已停止的官方回退容器和三个开发容器。生产和测试可共用 PostgreSQL、Redis 镜像。清理前检查运行中和已停止的容器及生产回退引用，按名称或镜像 ID 精确操作。
+
+`ai-dev.xhhyxx.online` 是常设测试环境，部署名 `linkapi-dev`，宿主机目录 `/opt/linkapi-dev`。nginx 从独立前端仓的 `frontend-dev/dist/` 提供页面和静态资源，API 与 `/health` 代理至测试后端 `127.0.0.1:8081`。按独立前端仓流程更新测试产物。需要核对内嵌前端时可直接访问测试后端。测试代理使用本地清单，GitHub Release 自动发现和跟版预检定时器均停用。需要实机验收且环境未运行时，按以下顺序启动现有服务。
 
 ```bash
 sudo -n systemctl start linkapi-dev-updater.service
-sudo -n docker compose --project-directory /opt/linkapi-dev -p linkapi-dev --profile updates \
+sudo -n docker compose --project-directory /opt/linkapi-dev -p linkapi-dev \
   -f /opt/linkapi-dev/compose.yml -f /opt/linkapi-dev/updater/state/image.override.yml \
-  start --wait --wait-timeout 120
+  start --wait --wait-timeout 120 postgres redis sub2api
 curl -fsS https://ai-dev.xhhyxx.online/health
 ```
 
-启动沿用原有容器及数据卷，并保留镜像覆盖文件。例行停机前确认没有更新在途，先停测试更新代理，再用上述 Compose 参数执行 `stop sub2api`、`stop postgres redis registry`。不要执行 `down -v` 或清理数据卷。例行恢复使用 `start`，所有测试操作限定于 `linkapi-dev`。
+启动沿用原有容器及数据卷，并保留镜像覆盖文件。例行停机前确认没有更新在途，先停测试更新代理，再用上述 Compose 参数执行 `stop sub2api`、`stop postgres redis`。例行恢复使用 `start`，所有测试操作限定于 `linkapi-dev`。
 
 ## 官方跟版与一键更新
 
