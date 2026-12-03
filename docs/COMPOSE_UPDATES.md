@@ -2,15 +2,15 @@
 
 ## 开发和官方跟版
 
-私有仓以 `custom` 开发、`main` 发版，默认分支为 `main`。普通分支推送和 PR 只跑 CI。生产修复和官方跟版结果应合回 `custom`。实机验收复用 `linkapi-dev`（`ai-dev.xhhyxx.online`），同时检查受影响的内嵌前端和独立前端。环境启动见 [AGENTS.md](../AGENTS.md)。CI 的集成测试和镜像冒烟使用 runner 上的隔离容器。
+私有仓以 `custom` 开发、`main` 发版，默认分支为 `main`。普通分支推送和 PR 只跑 CI。生产修复和官方跟版结果应合回 `custom`。常规手动发版在打 Tag 前验证测试镜像可构建，集成测试和正式镜像冒烟由 GitHub Actions 在隔离容器执行。
 
 **Check official Sub2API releases** 在私有仓 `main` 上每天 `02:29 UTC` 定时触发，也可手动运行。它以官方正式 Release 标签为跟版来源。标签对应的提交已在私有仓 `main` 时跳过合并和打 Tag。
 
 | 情况 | 处理 |
 | --- | --- |
 | ① 官方发新版本，跟版成功 | GitHub runner 合入官方标签，原子推送 `main` 和带发布说明的里程碑 Tag。只有官方基线变化时，沿用上一里程碑的 `c.M.N`。合并成功不等于发版成功，仍需等待发版流水线通过。 |
-| ② 官方发新版本，跟版冲突或失败 | 合并失败，或推送时远端分支已变化、发生标签冲突或令牌无权推送，本次任务不写入分支或 Tag。查看「发版记录」对应步骤；并发推送或临时故障可重跑，真正冲突则人工解决、测试后推送合并提交，再为该提交手动打 Tag。若官方标签已被人工合入，重跑定时工作流不会补打 Tag。 |
-| ③ 官方未发新版本，仅二开更新 | 按标准开发、测试、验收流程推送 `custom`，普通推送只跑 CI。决定发版时，合入 `main` 并等待其 CI 通过，在同一个提交上手动创建并推送带说明的 `vX.Y.Z-c.M.N` Tag，官方基线不变，递增二开号。 |
+| ② 官方发新版本，跟版冲突或失败 | 失败时工作流不写入分支或 Tag。查看「发版记录」对应步骤。并发推送或临时故障可重跑。代码冲突需人工解决，并按[正式里程碑](#正式里程碑)构建后给合并提交打 Tag。若官方标签已被人工合入，重跑定时工作流不会补打 Tag。 |
+| ③ 官方未发新版本，仅二开更新 | 按开发流程推送 `custom`。决定发版时，将变更合入 `main`，按[正式里程碑](#正式里程碑)构建并打 Tag，保留官方基线并递增二开号。 |
 | ④ 官方与二开都有更新 | 跟版以远端 `main` 为基线，未合入 `main` 的改动不参与。已合入但未发布的二开改动随官方基线一起发版并将 `N` 加一。若远端分支抢先推进，原子推送失败，从新分支头重跑。 |
 
 只维护一个仅授权此私有仓的 fine-grained PAT，统一命名为 `LINKAPI_RELEASE_TOKEN`。同一个值分别配置在宿主机更新代理的 `EnvironmentFile` 和私有仓 **Settings → Secrets and variables → Actions → Repository secrets**：宿主机读取二开 Release 和 Actions 记录、触发跟版，GitHub runner 用它推送合并和 Tag；两端不共享运行环境，轮换时须同步更新。权限为 **Contents: Read and write**、**Actions: Read and write**；跟版需要推送 `.github/workflows/` 变更时还需 **Workflows: Read and write**。令牌所属账号须有权更新 `main` 和创建二开 Tag，仓库规则仍生效。不能用内置 `GITHUB_TOKEN` 代替，因为其 Git 推送不会触发后续分支 CI 或 Tag 发版。
@@ -25,16 +25,19 @@
 
 正式标签为 `vX.Y.Z-c.M.N`。前半段是官方基线，后半段是延续的二开版本。跟随官方基线但未改二开功能时，可保留 `c.M.N`；二开有变更时按里程碑递增。先比较官方基线，再数值比较二开号。历史 `-custom.N` 测试标签不参与正式版本发现。
 
-先完成将要发版的代码与环境验收；涉及迁移的，先在数据库副本验证升级和回退。然后对**已验收提交**创建带注释标签；说明应包含新增、修复和升级注意事项，最多 8192 字节。例如：
+手动发版时，先完成合并并提交。以待发版提交为当前工作区，在仓库根目录构建固定的测试镜像。构建成功即可给同一提交打 Tag，无需启动测试容器或实机验收。发布说明应包含新增、修复和升级注意事项，最多 8192 字节。
 
 ```bash
-git tag -a "$RELEASE_TAG" -F /path/to/release-notes.md "$VALIDATED_COMMIT"
-git push origin "refs/tags/$RELEASE_TAG"
+RELEASE_COMMIT=$(git rev-parse HEAD)
+docker buildx build --load --provenance=false --tag linkapi-dev:latest \
+  --build-arg "VERSION=${RELEASE_TAG#v}" --build-arg "COMMIT=$RELEASE_COMMIT" . &&
+  git tag -a "$RELEASE_TAG" -F /path/to/release-notes.md "$RELEASE_COMMIT" &&
+  git push --atomic origin "$RELEASE_COMMIT:refs/heads/main" "refs/tags/$RELEASE_TAG"
 ```
 
-**Custom Docker release** 校验标签、发布说明和官方基线，再核对标签所指的同一个提交位于 `main` 的历史中且在 `main` 推送触发的 CI 是否通过。普通分支及 PR 的 CI 不变；发版直接复用该提交的结果，不再重跑 CI。分支和标签可以一起推送；分支 CI 未完成时最多等待约一小时，失败或等不到成功结果就不打包。发版仍构建并启动隔离 ARM64 镜像验证健康及版本。通过后推送 GHCR，并创建同名 GitHub Release：Tag 注释是 Release 正文，`release.arm64.json` 是固定镜像 digest 的清单。应用 API 和镜像保留不带 `v` 的版本字符串，后台按原有展示规则补 `v`，与 Git Tag 一致。失败不发布可发现清单；不要复用或移动已发布标签，修正后用新编号。
+执行前设置 `RELEASE_TAG` 并确认工作区干净。需要 sudo 时，使用 `sudo -n docker`。
 
-本地可运行 `deploy/build-custom-image.sh 0.2.26-c.1.0`，再用 `deploy/verify-custom-image.sh <local-image> 0.2.26-c.1.0` 做容器冒烟测试；本地构建不会发布 Release。需要通过 `sudo -n docker` 操作 Docker 时，给两个脚本设置 `LINKAPI_DOCKER_SUDO=1`。
+**Custom Docker release** 校验标签、发布说明和官方基线，再核对标签所指的同一个提交位于 `main` 的历史中且在 `main` 推送触发的 CI 是否通过。普通分支及 PR 的 CI 不变；发版直接复用该提交的结果，不再重跑 CI。分支和标签可以一起推送；分支 CI 未完成时最多等待约一小时，失败或等不到成功结果就不打包。发版仍构建并启动隔离 ARM64 镜像验证健康及版本。通过后推送 GHCR，并创建同名 GitHub Release：Tag 注释是 Release 正文，`release.arm64.json` 是固定镜像 digest 的清单。应用 API 和镜像保留不带 `v` 的版本字符串，后台按原有展示规则补 `v`，与 Git Tag 一致。失败不发布可发现清单；不要复用或移动已发布标签，修正后用新编号。
 
 ## 宿主机发现与安装
 
@@ -60,7 +63,7 @@ git push origin "refs/tags/$RELEASE_TAG"
 
 ## 跟版验收
 
-制作和发布 ARM64 镜像、生产发现及安装已通过验收。手动触发跟版已验证官方标签包含于 `main` 时的跳过路径。首次遇到新的官方正式 Release 时，从 Actions 记录核对合并基线、原子推送和下游发版，再核对生产待安装版本。该用例仍需实际新版触发。
+常规跟版在 Actions 核对同一提交的 CI 和正式镜像发布结果，随后等待生产版本面板出现黄点。涉及数据库迁移时，在隔离数据上验证迁移和回退兼容性。涉及更新代理、安装或回退流程本身，或有明确联调需求时，按 [AGENTS.md](../AGENTS.md) 复用现有 `linkapi-dev` 做针对性验证。
 
 ## 生产运行与回退
 
@@ -71,7 +74,7 @@ git push origin "refs/tags/$RELEASE_TAG"
 
 ### 日常发布
 
-1. 在测试环境用目标后端验证受影响的 API、两套前端和已有记录。涉及数据库迁移时，在隔离数据上验证迁移与回退兼容性。记录目标提交、镜像和独立前端产物。
+1. 按[正式里程碑](#正式里程碑)发版，等生产版本面板发现该版本。记录目标提交、镜像和对应的独立前端产物。
 2. 获授权后，在生产从版本面板安装正式版本，核对健康检查、版本、既有 API 和变更涉及的业务。安装只替换应用容器，沿用生产 PostgreSQL、Redis、网络和持久数据。
 3. 独立前端在 `/home/ubuntu/project/sub2api-frontend/frontend-dev/` 开发和构建，由 nginx 从同仓的 `frontend/dist/` 提供。按该仓 `AGENTS.md` 备份前一产物、部署带哈希的资源并原子切换入口，保留旧资源供回退。后端与独立前端的发布顺序以 API 兼容性为准，两边有契约变更时同批验收。
 4. 生产的两个域名均应能访问相关 API。Seedance 签名下载路由 `/v1/seedance/download/` 应避免记录查询串。Seedance 的生产实测范围、配置和对账见[开发交接](SEEDANCE_HANDOFF.md#上线与验收)。

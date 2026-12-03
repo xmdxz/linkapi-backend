@@ -4,20 +4,22 @@
 
 - 本仓 `/home/ubuntu/project/sub2api-custom` 的后端在 `backend/`，随二开镜像发布的内嵌前端在 `frontend/`。官方参考仓 `/home/ubuntu/project/sub2api` 仅用于查阅。
 - 独立前端仓在 `/home/ubuntu/project/sub2api-frontend`，开发源码在 `frontend-dev/`，nginx 生产静态目录在 `frontend/dist/`。修改该仓前读它的 `AGENTS.md`，按独立仓的流程验证、提交和发布。
-- 后续二开统一将后端、内嵌前端和独立前端纳入影响评估。功能涉及页面、权限或 API 契约时，同步受影响的前端实现，在同一测试后端验证两套前端的正常入口和兼容性。发版时记录后端镜像和独立前端产物的对应关系、发布顺序及回退方式。
+- 后续二开统一将后端、内嵌前端和独立前端纳入影响评估。功能涉及页面、权限或 API 契约时，同步受影响的前端实现。需要联调时，在同一测试后端验证两套前端的入口和兼容性。发版时记录后端镜像和独立前端产物的对应关系、发布顺序及回退方式。
 - 凭据和生产私有配置由服务端运行配置提供，留在 Git、前端产物、命令参数、日志和工具输出之外。生产发布需用户授权。维护 Seedance 时查阅[开发交接](docs/SEEDANCE_HANDOFF.md)。
 
 ## Git 与开发验证
 
 - 动手前核对当前分支、基线和未提交改动。`custom` 跟踪私有仓 `origin/custom`；保留提交历史。手动查看官方版本时执行 `git fetch upstream --tags`，以官方正式 Release 的标签为准，不以 `main` 替代正式版。
 - 尽量复用官方鉴权、分组、调度、用量和扣费代码。二开改动集中在受影响的功能和接入点，保持其他 API 的行为。提交、状态更新、计费和失败重试应按各自生命周期核对并发与去重。
-- Go 版本以 `backend/go.mod` 为准。从 `backend/` 按范围运行 `go test`，全量检查见 `backend/Makefile` 和 `.github/workflows/backend-ci.yml`。实机验收优先用现有 `linkapi-dev`，不额外创建测试部署、临时源码检出或数据库备份；需要清空数据的测试只能用隔离数据库，不能对共用测试库或生产库执行。常规验收模拟上游，付费生成须用户授权。
+- Go 版本以 `backend/go.mod` 为准。从 `backend/` 按改动范围运行 `go test`，全量检查见 `backend/Makefile` 和 `.github/workflows/backend-ci.yml`。
+- 常规手动发版在合并后构建 `linkapi-dev:latest`，构建成功即可为同一提交打 Tag，无需启动测试容器或实机验收。GitHub Actions 负责分支 CI 和正式 ARM64 镜像冒烟，发布后等待生产版本面板提示黄点。
+- 有明确实机验证需求时复用现有 `linkapi-dev`，沿用现有工作区与数据卷。需要清空数据的测试只能使用隔离数据库。验收模拟上游，付费生成须用户授权。
 
 ## 测试环境运维
 
 ### Docker 资源保护
 
-- 除用户明确提出的特殊要求外，禁止在宿主机新建 Docker 镜像或容器。开发和验收复用现有 `linkapi-dev` 的应用、PostgreSQL 和 Redis 三个容器及其数据卷。开发应用只保留一个镜像，统一使用 `linkapi-dev:latest`，不得为每次验收保留临时镜像或启动额外服务。
+- 宿主机的常规构建统一使用 `linkapi-dev:latest`。除用户明确提出特殊要求外，禁止在宿主机创建其他镜像或新容器。实机验收复用现有 `linkapi-dev` 的应用、PostgreSQL 和 Redis 三个容器及其数据卷。
 - 官方回退容器 `sub2api`（ID `1297ccc877ce`）保持停止并原样保留。严禁启动、重建、删除该容器，严禁删除、重打标签或替换其官方镜像 `weishaw/sub2api:latest`（镜像 ID `sha256:905baf250580…`）。
 - 禁止停止、删除或手动重建生产的 `linkapi`、`sub2api-postgres`、`sub2api-redis`，禁止删除或替换其镜像。经用户授权的正式应用更新只走生产版本面板的更新流程。禁止对宿主机运行全局 Docker 清理命令。
 - 本项目固定保留七个容器：上述三个生产容器、一个已停止的官方回退容器和三个开发容器。生产和测试可共用 PostgreSQL、Redis 镜像。清理前检查运行中和已停止的容器及生产回退引用，按名称或镜像 ID 精确操作。
