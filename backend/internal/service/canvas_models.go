@@ -55,9 +55,7 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 	} else {
 		candidates[SeedanceModel] = true
 		for _, model := range openai.DefaultModels {
-			if validateCompatibleImagesModel(model.ID) == nil {
-				candidates[model.ID] = true
-			}
+			candidates[model.ID] = true
 		}
 		if group.ModelAllowlistEnabled() {
 			for _, model := range group.ModelAllowlist.Models {
@@ -92,8 +90,8 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 		if rules.mapImage != nil {
 			imageModel = rules.mapImage(model)
 		}
-		imageCompatible := validateCompatibleImagesModel(model) == nil && validateCompatibleImagesModel(imageModel) == nil
-		image, video := false, false
+		imageCompatible := group.AllowImageGeneration && validateCompatibleImagesModel(model) == nil && validateCompatibleImagesModel(imageModel) == nil
+		image, video, text := false, false, false
 		for index := range accounts {
 			account := &accounts[index]
 			if !account.IsSchedulable() || !account.IsModelSupported(model) || (group.RequirePrivacySet && !account.IsPrivacySet()) ||
@@ -103,6 +101,9 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 			seedance := account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedanceNewAPI)
 			if seedance && isCanvasSeedanceModel(account.GetMappedModel(model)) {
 				video = true
+			}
+			if !seedance && canvasTextModel(model, imageModel, account.GetMappedModel(imageModel)) && account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityChatCompletions) {
+				text = true
 			}
 			if !imageCompatible || (seedance && !mappingSupportsRequestedModel(account.GetModelMapping(), model)) {
 				continue
@@ -122,6 +123,9 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 		if video {
 			models = append(models, CanvasModel{Kind: "video", Model: model})
 		}
+		if text && !image && !video {
+			models = append(models, CanvasModel{Kind: "text", Model: model})
+		}
 	}
 	slices.SortFunc(models, func(left, right CanvasModel) int {
 		if left.Kind != right.Kind {
@@ -130,6 +134,18 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 		return strings.Compare(left.Model, right.Model)
 	})
 	return models
+}
+
+func canvasTextModel(names ...string) bool {
+	for _, name := range names {
+		name = strings.ToLower(name)
+		if validateCompatibleImagesModel(name) == nil || isCanvasSeedanceModel(name) || strings.Contains(name, "embedding") ||
+			strings.Contains(name, "audio") || strings.Contains(name, "whisper") || strings.Contains(name, "tts") ||
+			strings.Contains(name, "realtime") || strings.Contains(name, "sora") || strings.Contains(name, "moderation") {
+			return false
+		}
+	}
+	return true
 }
 
 func isCanvasSeedanceModel(model string) bool {

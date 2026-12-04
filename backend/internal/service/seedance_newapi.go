@@ -153,6 +153,20 @@ func (s *SeedanceService) Get(ctx context.Context, id string, key *APIKey) (*See
 	return task, nil
 }
 
+func (s *SeedanceService) CanvasTaskKeyID(ctx context.Context, id string, userID, groupID int64) (int64, error) {
+	if s == nil || !IsSeedanceTaskID(id) || !seedanceProviderID.MatchString(id) {
+		return 0, ErrSeedanceNotFound
+	}
+	task, err := s.store.Get(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if task == nil || task.UserID != userID || task.GroupID != groupID || task.KeyID <= 0 {
+		return 0, ErrSeedanceNotFound
+	}
+	return task.KeyID, nil
+}
+
 // Reconcile attaches the upstream task verified against the original metadata
 // request ID, or releases the reservation after a verified rejection.
 func (s *SeedanceService) Reconcile(ctx context.Context, id, upstreamID string, rejected bool) (*SeedanceTask, error) {

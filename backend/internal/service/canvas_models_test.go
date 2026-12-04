@@ -7,7 +7,7 @@ import (
 )
 
 func TestCanvasModelsDiscoverCompatibleGroupModels(t *testing.T) {
-	group := &Group{}
+	group := &Group{AllowImageGeneration: true}
 	accounts := []Account{
 		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Credentials: map[string]any{
 			"model_mapping": map[string]any{"gpt-image-2": "gpt-image-2", "gpt-image-2.6-*": "gpt-image-2.6-*", "gpt-6": "gpt-6"},
@@ -22,12 +22,15 @@ func TestCanvasModelsDiscoverCompatibleGroupModels(t *testing.T) {
 	}
 	require.Equal(t, []CanvasModel{
 		{Kind: "image", Model: "gpt-image-2"}, {Kind: "image", Model: "gpt-image-2.6-flare"}, {Kind: "image", Model: "gpt-image-2.6-sunburst"},
+		{Kind: "text", Model: "gpt-6"},
 		{Kind: "video", Model: "seedance-2.5"}, {Kind: "video", Model: "video-fast"},
 	}, canvasModels(group, accounts, "", canvasModelRules{}))
 	group.ModelAllowlist = GroupModelAllowlist{Enabled: true, Models: []string{"gpt-image-2.6-flare", "video-fast", "gpt-6"}}
-	require.Equal(t, []CanvasModel{{Kind: "image", Model: "gpt-image-2.6-flare"}, {Kind: "video", Model: "video-fast"}}, canvasModels(group, accounts, "", canvasModelRules{}))
+	require.Equal(t, []CanvasModel{{Kind: "image", Model: "gpt-image-2.6-flare"}, {Kind: "text", Model: "gpt-6"}, {Kind: "video", Model: "video-fast"}}, canvasModels(group, accounts, "", canvasModelRules{}))
 	require.Empty(t, canvasModels(group, accounts, "gpt-image-2", canvasModelRules{}))
-	require.Empty(t, canvasModels(group, accounts, "gpt-6", canvasModelRules{}))
+	require.Equal(t, []CanvasModel{{Kind: "text", Model: "gpt-6"}}, canvasModels(group, accounts, "gpt-6", canvasModelRules{}))
+	group.AllowImageGeneration = false
+	require.Empty(t, canvasModels(group, accounts, "gpt-image-2.6-flare", canvasModelRules{}))
 	require.Equal(t, []CanvasModel{{Kind: "video", Model: "video-fast"}}, canvasModels(group, accounts, "video-fast", canvasModelRules{}))
 }
 

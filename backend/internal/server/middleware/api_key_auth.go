@@ -19,6 +19,7 @@ import (
 )
 
 const maxAPIKeyAuthorizationHeaderBytes = service.MaxAPIKeyCredentialBytes + 128
+const CanvasTaskKeyContext = "canvas.task_key_id"
 
 // statusClientClosedRequest 非标准状态码 499：客户端在响应前断开。
 const statusClientClosedRequest = 499
@@ -48,7 +49,10 @@ func CanvasBillingAuth(apiKeyService *service.APIKeyService, subscriptionService
 		if err != nil || groupID <= 0 {
 			return nil, service.ErrGroupNotAllowed
 		}
-		return apiKeyService.GetCanvasBillingKey(c.Request.Context(), subject.UserID, groupID, c.Request.Method == http.MethodPost)
+		if keyID := c.GetInt64(CanvasTaskKeyContext); keyID > 0 {
+			return apiKeyService.GetCanvasTaskKey(c.Request.Context(), subject.UserID, groupID, keyID)
+		}
+		return apiKeyService.FindCanvasBillingKey(c.Request.Context(), subject.UserID, groupID)
 	})
 }
 
@@ -70,6 +74,10 @@ func gatewayKeyAuth(apiKeyService *service.APIKeyService, subscriptionService *s
 				return
 			}
 			if lookup != nil && errors.Is(err, service.ErrAPIKeyNotFound) {
+				if c.Request.Method == http.MethodPost {
+					AbortWithError(c, http.StatusConflict, "CANVAS_KEY_REQUIRED", "Confirm creation of a key in Canvas settings first")
+					return
+				}
 				AbortWithError(c, http.StatusNotFound, "CANVAS_RESOURCE_NOT_FOUND", "Canvas resource not found")
 				return
 			}

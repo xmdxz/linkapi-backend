@@ -14,9 +14,8 @@ import (
 const SettingKeyCanvas = "canvas_settings"
 
 type CanvasSettings struct {
-	Enabled  bool    `json:"enabled"`
-	Origin   string  `json:"origin"`
-	GroupIDs []int64 `json:"group_ids"`
+	Enabled bool   `json:"enabled"`
+	Origin  string `json:"origin"`
 }
 
 func (s *SettingService) IsCanvasRechargeEnabled(ctx context.Context) bool {
@@ -34,18 +33,8 @@ func (settings *CanvasSettings) validate() error {
 		}
 		settings.Origin = "https://" + strings.ToLower(parsed.Host)
 	}
-	if settings.GroupIDs == nil {
-		settings.GroupIDs = []int64{}
-	}
-	if settings.Enabled && (settings.Origin == "" || len(settings.GroupIDs) == 0) {
-		return infraerrors.BadRequest("CANVAS_SETTINGS_REQUIRED", "Enabling Canvas requires an HTTPS origin and at least one group")
-	}
-	seen := make(map[int64]bool, len(settings.GroupIDs))
-	for _, id := range settings.GroupIDs {
-		if id <= 0 || seen[id] {
-			return infraerrors.BadRequest("INVALID_CANVAS_GROUPS", "Canvas groups must be distinct positive IDs")
-		}
-		seen[id] = true
+	if settings.Enabled && settings.Origin == "" {
+		return infraerrors.BadRequest("CANVAS_SETTINGS_REQUIRED", "Enabling Canvas requires an HTTPS origin")
 	}
 	return nil
 }
@@ -72,20 +61,6 @@ func (s *SettingService) GetCanvasSettings(ctx context.Context) (CanvasSettings,
 func (s *SettingService) UpdateCanvasSettings(ctx context.Context, settings CanvasSettings) (CanvasSettings, error) {
 	if err := settings.validate(); err != nil {
 		return CanvasSettings{}, err
-	}
-	if settings.Enabled {
-		if s.defaultSubGroupReader == nil {
-			return CanvasSettings{}, ErrServiceUnavailable
-		}
-		for _, id := range settings.GroupIDs {
-			group, err := s.defaultSubGroupReader.GetByID(ctx, id)
-			if errors.Is(err, ErrGroupNotFound) || (err == nil && !isCanvasMediaGroup(group)) {
-				return CanvasSettings{}, infraerrors.BadRequest("INVALID_CANVAS_GROUPS", "Canvas requires active OpenAI groups with media generation enabled")
-			}
-			if err != nil {
-				return CanvasSettings{}, err
-			}
-		}
 	}
 	raw, err := json.Marshal(settings)
 	if err != nil {

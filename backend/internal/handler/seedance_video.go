@@ -160,6 +160,23 @@ func (h *OpenAIGatewayHandler) SeedanceVideoStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, seedanceVideoView(task))
 }
 
+func (h *OpenAIGatewayHandler) BindCanvasSeedanceTaskKey(c *gin.Context) {
+	subject, _ := middleware.GetAuthSubjectFromContext(c)
+	groupID, _ := strconv.ParseInt(c.Param("group"), 10, 64)
+	keyID, err := h.seedance.CanvasTaskKeyID(c.Request.Context(), c.Param("request_id"), subject.UserID, groupID)
+	if err != nil {
+		if errors.Is(err, service.ErrSeedanceNotFound) {
+			middleware.AbortWithError(c, http.StatusNotFound, "CANVAS_RESOURCE_NOT_FOUND", "Canvas resource not found")
+		} else {
+			h.seedanceError(c, err)
+			c.Abort()
+		}
+		return
+	}
+	c.Set(middleware.CanvasTaskKeyContext, keyID)
+	c.Next()
+}
+
 func (h *OpenAIGatewayHandler) ReconcileSeedanceVideo(c *gin.Context) {
 	var input struct {
 		UpstreamID string `json:"upstream_id"`

@@ -28,7 +28,7 @@ const href = computed(() => {
   try {
     const url = new URL(origin)
     if (url.protocol === 'https:' && origin === url.origin) {
-      return auth.isAuthenticated ? `${url.origin}/#signin` : '/login?redirect=%2Fcanvas'
+      return auth.isAuthenticated ? `${url.origin}/#signin&portal=${encodeURIComponent(window.location.origin)}` : '/login?redirect=%2Fcanvas'
     }
   } catch {
     return undefined

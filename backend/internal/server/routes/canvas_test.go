@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/alicebob/miniredis/v2"
@@ -106,6 +107,66 @@ type canvasTestGroupRepo struct {
 	groups map[int64]*service.Group
 }
 
+func (r canvasTestGroupRepo) ListActive(context.Context) ([]service.Group, error) {
+	groups := make([]service.Group, 0, len(r.groups))
+	for _, group := range r.groups {
+		if group.IsActive() {
+			groups = append(groups, *group)
+		}
+	}
+	return groups, nil
+}
+
+type canvasTestSubscriptionRepo struct {
+	service.UserSubscriptionRepository
+}
+
+func (canvasTestSubscriptionRepo) ListActiveByUserID(context.Context, int64) ([]service.UserSubscription, error) {
+	return nil, nil
+}
+
+type canvasTestKeyRepo struct {
+	keyBillingRouteAPIKeyRepo
+	groupRepo canvasTestGroupRepo
+	user      *service.User
+	created   map[int64]*service.APIKey
+	existing  *service.APIKey
+}
+
+func (r *canvasTestKeyRepo) ListByUserID(_ context.Context, userID int64, _ pagination.PaginationParams, filters service.APIKeyListFilters) ([]service.APIKey, *pagination.PaginationResult, error) {
+	if entry := r.existing; entry != nil && entry.UserID == userID && filters.GroupID != nil && *filters.GroupID == *entry.GroupID {
+		return []service.APIKey{*entry}, nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (r *canvasTestKeyRepo) GetByID(_ context.Context, id int64) (*service.APIKey, error) {
+	if entry := r.existing; entry != nil && entry.ID == id {
+		return entry, nil
+	}
+	return nil, service.ErrAPIKeyNotFound
+}
+
+func (r *canvasTestKeyRepo) GetByKeyForAuth(ctx context.Context, key string) (*service.APIKey, error) {
+	for _, entry := range r.created {
+		if entry.Key == key {
+			copy := *entry
+			return &copy, nil
+		}
+	}
+	return r.keyBillingRouteAPIKeyRepo.GetByKeyForAuth(ctx, key)
+}
+
+func (r *canvasTestKeyRepo) Create(ctx context.Context, key *service.APIKey) error {
+	group, err := r.groupRepo.GetByID(ctx, *key.GroupID)
+	if err != nil {
+		return err
+	}
+	key.Group, key.User = group, r.user
+	r.created[group.ID] = key
+	return nil
+}
+
 type canvasTestSettingsRepo struct {
 	mcpRouteSettingsRepo
 }
@@ -143,11 +204,12 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	_, _ = digest.Write([]byte("linkapi-canvas-billing:42:5"))
 	key := &service.APIKey{UserID: account.user.ID, Key: "canvas_internal_" + hex.EncodeToString(digest.Sum(nil)), Group: group, GroupID: &group.ID, User: &account.user, Status: service.StatusActive}
 	groups := canvasTestGroupRepo{groups: map[int64]*service.Group{5: group, 6: second, 7: video}}
-	keys := service.NewAPIKeyService(&keyBillingRouteAPIKeyRepo{apiKey: key}, account, groups, nil, nil, nil, cfg)
+	keyRepo := &canvasTestKeyRepo{keyBillingRouteAPIKeyRepo: keyBillingRouteAPIKeyRepo{apiKey: key}, groupRepo: groups, user: &account.user, created: map[int64]*service.APIKey{}}
+	keys := service.NewAPIKeyService(keyRepo, account, groups, canvasTestSubscriptionRepo{}, nil, nil, cfg)
 	settingsRepo := &canvasTestSettingsRepo{mcpRouteSettingsRepo{values: map[string]string{service.SettingPaymentEnabled: "true"}}}
 	settings := service.NewSettingService(settingsRepo, cfg)
 	settings.SetDefaultSubscriptionGroupReader(groups)
-	config := service.CanvasSettings{Enabled: true, Origin: origin, GroupIDs: []int64{5, 6, 7}}
+	config := service.CanvasSettings{Enabled: true, Origin: origin}
 	router := gin.New()
 	registerCanvasRoutes(router.Group("/api/v1"), &handler.Handlers{OpenAIGateway: &handler.OpenAIGatewayHandler{}},
 		middleware.JWTAuthMiddleware(func(c *gin.Context) {
@@ -157,6 +219,9 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 			models := []service.CanvasModel{{Kind: "image", Model: "gpt-image-2"}, {Kind: "image", Model: "gpt-image-2.6-flare"}}
 			if group.ID == 7 {
 				models = []service.CanvasModel{{Kind: "video", Model: service.SeedanceModel}}
+			}
+			if group.ID == 6 {
+				models = append(models, service.CanvasModel{Kind: "text", Model: "gpt-6"})
 			}
 			if model == "" {
 				return models, nil
@@ -185,9 +250,6 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	require.Contains(t, request(http.MethodPost, "/authorize", "", challenge, nil).Body.String(), "CANVAS_DISABLED")
 	_, err = settings.UpdateCanvasSettings(t.Context(), config)
 	require.NoError(t, err)
-	group.IsExclusive = true
-	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/authorize", "", challenge, nil).Code)
-	group.IsExclusive = false
 	authorize := request(http.MethodPost, "/authorize", "", challenge, nil)
 	require.Equal(t, http.StatusOK, authorize.Code, authorize.Body.String())
 	var result struct{ Data struct{ URL string } }
@@ -220,6 +282,26 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	session = request(http.MethodGet, "/session", "", "", cookie)
 	require.Contains(t, session.Body.String(), "Images Two")
 	require.Contains(t, session.Body.String(), "Seedance")
+	require.NotContains(t, session.Body.String(), `"kind":"text"`)
+	require.Contains(t, request(http.MethodGet, "/session?catalog=2", "", "", cookie).Body.String(), `"kind":"text"`)
+	modelKeyPath := "/accounts/42/groups/6/model-key"
+	choice := `{"kind":"image","model":"gpt-image-2"}`
+	create := `{"kind":"image","model":"gpt-image-2","create":true}`
+	require.Contains(t, request(http.MethodPost, modelKeyPath, origin, choice, cookie).Body.String(), `"ready":false`)
+	require.Contains(t, request(http.MethodPost, "/accounts/42/groups/6/v1/images/generations", origin, `{"model":"gpt-image-2"}`, cookie).Body.String(), "CANVAS_KEY_REQUIRED")
+	require.Empty(t, keyRepo.created)
+	require.Equal(t, http.StatusForbidden, request(http.MethodPost, modelKeyPath, "https://foreign.example.test", create, cookie).Code)
+	require.Contains(t, request(http.MethodPost, modelKeyPath, origin, create, cookie).Body.String(), `"ready":true`)
+	require.Contains(t, request(http.MethodPost, modelKeyPath, origin, choice, cookie).Body.String(), `"ready":true`)
+	require.Len(t, keyRepo.created, 1)
+	keyRepo.existing = &service.APIKey{ID: 100, UserID: account.user.ID, Key: "ordinary-key-not-in-response", GroupID: &video.ID, Group: video, User: &account.user, Status: service.StatusActive}
+	videoKey := request(http.MethodPost, "/accounts/42/groups/7/model-key", origin, `{"kind":"video","model":"seedance-2.5","create":true}`, cookie)
+	require.Contains(t, videoKey.Body.String(), `"ready":true`)
+	require.NotContains(t, videoKey.Body.String(), keyRepo.existing.Key)
+	require.Len(t, keyRepo.created, 1)
+	textPath := "/accounts/42/groups/6/v1/chat/completions"
+	require.Contains(t, request(http.MethodPost, textPath, origin, `{"model":"gpt-image-2","messages":[]}`, cookie).Body.String(), "GROUP_NOT_ALLOWED")
+	require.Contains(t, request(http.MethodPost, textPath, origin, `{"model":"gpt-6","messages":[]}`, cookie).Body.String(), "INSUFFICIENT_BALANCE")
 	imagePath := "/groups/5/v1/images/generations"
 	require.Equal(t, http.StatusUnauthorized, request(http.MethodPost, "/accounts/43"+imagePath, origin, "{}", cookie).Code)
 	imageBody := `{"model":"gpt-image-2","prompt":"fixture"}`
@@ -236,9 +318,7 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	_, err = keys.GetByKey(t.Context(), key.Key)
 	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
 	require.Equal(t, http.StatusNotFound, request(http.MethodPost, "/accounts/42/groups/5/v1/responses", origin, "{}", cookie).Code)
-	config.GroupIDs = []int64{6, 7}
-	_, err = settings.UpdateCanvasSettings(t.Context(), config)
-	require.NoError(t, err)
+	group.IsExclusive = true
 	require.NotContains(t, request(http.MethodGet, "/session", "", "", cookie).Body.String(), "Images One")
 	require.Contains(t, request(http.MethodPost, "/accounts/42"+imagePath, origin, imageBody, cookie).Body.String(), "GROUP_NOT_ALLOWED")
 	config.Enabled = false

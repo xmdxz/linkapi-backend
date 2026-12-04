@@ -39,7 +39,7 @@ const copy = computed(() => locale.value.startsWith('zh') ? {
 })
 
 function openCanvas() {
-  if (origin.value) window.location.assign(`${origin.value}/#signin`)
+  if (origin.value) window.location.assign(`${origin.value}/#signin&portal=${encodeURIComponent(window.location.origin)}`)
 }
 
 onMounted(async () => {

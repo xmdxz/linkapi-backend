@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	ratelimit "github.com/Wei-Shaw/sub2api/internal/middleware"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -28,10 +28,14 @@ import (
 const canvasCookieName = "__Host-linkapi_canvas"
 
 type canvasChannel struct {
-	Group string `json:"group"`
-	Name  string `json:"name"`
-	Kind  string `json:"kind"`
-	Model string `json:"model"`
+	Group      string  `json:"group"`
+	Name       string  `json:"name"`
+	Kind       string  `json:"kind"`
+	Model      string  `json:"model"`
+	Multiplier float64 `json:"multiplier"`
+	PeakFactor float64 `json:"peak_factor,omitempty"`
+	PeakStart  string  `json:"peak_start,omitempty"`
+	PeakEnd    string  `json:"peak_end,omitempty"`
 }
 
 type canvasIdentity struct {
@@ -106,22 +110,40 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 	if redisClient == nil {
 		return
 	}
-	available := func(ctx context.Context, config service.CanvasSettings, user *service.User) ([]canvasChannel, error) {
+	available := func(ctx context.Context, user *service.User) ([]canvasChannel, error) {
 		channels := make([]canvasChannel, 0)
-		for _, id := range config.GroupIDs {
-			group, err := keys.CanvasGroup(ctx, user, id)
-			if errors.Is(err, service.ErrGroupNotFound) || errors.Is(err, service.ErrGroupNotAllowed) {
+		groups, err := keys.GetAvailableGroups(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		rates, err := keys.GetUserGroupRates(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		for index := range groups {
+			group := &groups[index]
+			if !service.IsCanvasGroup(group) {
 				continue
-			}
-			if err != nil {
-				return nil, err
 			}
 			models, err := listModels(ctx, group, "")
 			if err != nil {
 				return nil, err
 			}
 			for _, model := range models {
-				channels = append(channels, canvasChannel{strconv.FormatInt(group.ID, 10), group.Name, model.Kind, model.Model})
+				channel := canvasChannel{Group: strconv.FormatInt(group.ID, 10), Name: group.Name, Kind: model.Kind, Model: model.Model, Multiplier: group.RateMultiplier}
+				if rate, ok := rates[group.ID]; ok {
+					channel.Multiplier = rate
+				}
+				if model.Kind == "image" && group.ImageRateIndependent {
+					channel.Multiplier = group.ImageRateMultiplier
+				}
+				if model.Kind == "video" && group.VideoRateIndependent {
+					channel.Multiplier = group.VideoRateMultiplier
+				}
+				if model.Kind != "video" && group.IsSubscriptionType() && group.PeakRateEnabled {
+					channel.PeakFactor, channel.PeakStart, channel.PeakEnd = group.PeakRateMultiplier, group.PeakStart, group.PeakEnd
+				}
+				channels = append(channels, channel)
 			}
 		}
 		return channels, nil
@@ -162,14 +184,6 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 		}
 		user, err := keys.GetCanvasAccount(ctx, subject.UserID)
 		if response.ErrorFrom(c, err) {
-			return
-		}
-		channels, err := available(ctx, config, user)
-		if response.ErrorFrom(c, err) {
-			return
-		}
-		if len(channels) == 0 {
-			response.Forbidden(c, "当前账户没有可用的画布生图或视频分组")
 			return
 		}
 		identity := canvasIdentity{UserID: user.ID, TokenVersion: user.TokenVersion, Origin: config.Origin}
@@ -289,78 +303,130 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 		channels := []canvasChannel{}
 		if config.Enabled && config.Origin == c.GetString("canvas.origin") {
 			var err error
-			channels, err = available(c.Request.Context(), config, c.MustGet("canvas.account").(*service.User))
+			channels, err = available(c.Request.Context(), c.MustGet("canvas.account").(*service.User))
 			if response.ErrorFrom(c, err) {
 				return
+			}
+			if c.Query("catalog") != "2" {
+				media := channels[:0]
+				for _, channel := range channels {
+					if channel.Kind != "text" {
+						media = append(media, channel)
+					}
+				}
+				channels = media
 			}
 		}
 		response.Success(c, gin.H{"account": strconv.FormatInt(subject.UserID, 10), "channels": channels})
 	})
-	media := authenticated.Group("/accounts/:account/groups/:group/v1", func(c *gin.Context) {
+	accountGroup := authenticated.Group("/accounts/:account/groups/:group", func(c *gin.Context) {
 		subject, _ := middleware.GetAuthSubjectFromContext(c)
 		if c.Param("account") != strconv.FormatInt(subject.UserID, 10) {
 			middleware.AbortWithError(c, http.StatusUnauthorized, "CANVAS_ACCOUNT_CHANGED", "Canvas account changed; reopen the workspace")
 			return
 		}
 		c.Next()
-	},
+	})
+	validateModel := func(c *gin.Context, kind, model string) (int64, bool) {
+		config, ok := enabledConfig(c)
+		if !ok || !checkOrigin(c, config.Origin) || !checkOrigin(c, c.GetString("canvas.origin")) {
+			return 0, false
+		}
+		groupID, err := strconv.ParseInt(c.Param("group"), 10, 64)
+		if err == nil && groupID > 0 && strconv.FormatInt(groupID, 10) == c.Param("group") && model != "" && len(model) <= 256 {
+			ctx := c.Request.Context()
+			group, err := keys.CanvasGroup(ctx, c.MustGet("canvas.account").(*service.User), groupID)
+			if err != nil && !errors.Is(err, service.ErrGroupNotFound) && !errors.Is(err, service.ErrGroupNotAllowed) {
+				response.ErrorFrom(c, err)
+				c.Abort()
+				return 0, false
+			}
+			if err == nil {
+				models, err := listModels(ctx, group, model)
+				if response.ErrorFrom(c, err) {
+					c.Abort()
+					return 0, false
+				}
+				for _, candidate := range models {
+					if candidate.Kind == kind && candidate.Model == model {
+						return groupID, true
+					}
+				}
+			}
+		}
+		middleware.AbortWithError(c, http.StatusForbidden, "GROUP_NOT_ALLOWED", "Canvas group or model is unavailable")
+		return 0, false
+	}
+	accountGroup.POST("/model-key", func(c *gin.Context) {
+		var body struct {
+			Kind   string `json:"kind"`
+			Model  string `json:"model"`
+			Create bool   `json:"create"`
+		}
+		if !bindCanvasJSON(c, &body) {
+			response.BadRequest(c, "Invalid Canvas model selection")
+			return
+		}
+		groupID, ok := validateModel(c, body.Kind, body.Model)
+		if !ok {
+			return
+		}
+		subject, _ := middleware.GetAuthSubjectFromContext(c)
+		lookup := keys.FindCanvasBillingKey
+		if body.Create {
+			lookup = keys.EnsureCanvasBillingKey
+		}
+		key, err := lookup(c.Request.Context(), subject.UserID, groupID)
+		if errors.Is(err, service.ErrAPIKeyNotFound) && !body.Create {
+			response.Success(c, gin.H{"ready": false})
+			return
+		}
+		if response.ErrorFrom(c, err) {
+			return
+		}
+		if len(key.IPWhitelist) > 0 || len(key.IPBlacklist) > 0 {
+			clientIP := ip.GetSecurityClientIP(c, cfg.TrustForwardedIPForAPIKeyACL())
+			if allowed, _ := ip.CheckIPRestrictionWithCompiledRules(clientIP, key.CompiledIPWhitelist, key.CompiledIPBlacklist); !allowed {
+				middleware.AbortWithError(c, http.StatusForbidden, "ACCESS_DENIED", "This key is not available from the current connection")
+				return
+			}
+		}
+		response.Success(c, gin.H{"ready": true})
+	})
+	media := accountGroup.Group("/v1",
 		middleware.RequestBodyLimit(cfg.Gateway.MaxBodySize, pkghttputil.NewBodyMemoryBudget(cfg.Gateway.RequestBodyMemoryBudgetBytes)),
 		middleware.ClientRequestID(), handler.OpsErrorLoggerMiddleware(ops), handler.InboundEndpointMiddleware())
 	billing := middleware.CanvasBillingAuth(keys, subscriptions, cfg)
 	selectTarget := func(kind string) gin.HandlerFunc {
 		return func(c *gin.Context) {
-			config, ok := enabledConfig(c)
-			if !ok || !checkOrigin(c, config.Origin) || !checkOrigin(c, c.GetString("canvas.origin")) {
+			body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
+			if err != nil {
+				if !middleware.RejectRequestBodyReadError(c, "canvas.media", err) {
+					middleware.AbortWithRequestBodyReadFailure(c, "canvas.media", err)
+				}
 				return
 			}
-			groupID, err := strconv.ParseInt(c.Param("group"), 10, 64)
-			if err == nil && strconv.FormatInt(groupID, 10) == c.Param("group") && slices.Contains(config.GroupIDs, groupID) {
-				ctx := c.Request.Context()
-				group, err := keys.CanvasGroup(ctx, c.MustGet("canvas.account").(*service.User), groupID)
-				if response.ErrorFrom(c, err) {
-					c.Abort()
-					return
-				}
-				body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
-				if err != nil {
-					if !middleware.RejectRequestBodyReadError(c, "canvas.media", err) {
-						middleware.AbortWithRequestBodyReadFailure(c, "canvas.media", err)
-					}
-					return
-				}
-				requestmodel.ResetRequestBody(c.Request, body)
-				models := requestmodel.FromBodyCandidates(c.FullPath(), c.GetHeader("Content-Type"), body)
-				var model string
-				if len(models) == 1 {
-					model = models[0]
-				}
-				if kind == "video" && gjson.GetBytes(body, "model").String() != model {
-					model = ""
-				}
-				if model == "" {
-					middleware.AbortWithError(c, http.StatusBadRequest, "CANVAS_MODEL_REQUIRED", "Select a canvas model")
-					return
-				}
-				available, err := listModels(ctx, group, model)
-				if response.ErrorFrom(c, err) {
-					c.Abort()
-					return
-				}
-				for _, candidate := range available {
-					if candidate.Kind == kind && candidate.Model == model {
-						c.Set("canvas.model", model)
-						c.Next()
-						return
-					}
-				}
+			requestmodel.ResetRequestBody(c.Request, body)
+			models := requestmodel.FromBodyCandidates(c.FullPath(), c.GetHeader("Content-Type"), body)
+			if len(models) != 1 || (kind != "image" && gjson.GetBytes(body, "model").String() != models[0]) {
+				middleware.AbortWithError(c, http.StatusBadRequest, "CANVAS_MODEL_REQUIRED", "Select a canvas model")
+				return
 			}
-			middleware.AbortWithError(c, http.StatusForbidden, "GROUP_NOT_ALLOWED", "Canvas group or model is unavailable")
+			if kind == "text" && (gjson.GetBytes(body, "audio").Exists() || gjson.GetBytes(body, "modalities").Exists()) {
+				middleware.AbortWithError(c, http.StatusBadRequest, "CANVAS_TEXT_ONLY", "Canvas chat only supports text output")
+				return
+			}
+			if _, ok := validateModel(c, kind, models[0]); ok {
+				c.Set("canvas.model", models[0])
+				c.Next()
+			}
 		}
 	}
 	images := media.Group("/images", middleware.RejectConflictingRequestFields(), selectTarget("image"), billing, middleware.GroupModelAllowlist())
 	generateImage := func(c *gin.Context) { h.OpenAIGateway.CanvasImages(c.GetString("canvas.model"))(c) }
 	images.POST("/generations", generateImage)
 	images.POST("/edits", generateImage)
+	media.POST("/chat/completions", middleware.RejectConflictingRequestFields(), selectTarget("text"), billing, middleware.GroupModelAllowlist(), h.OpenAIGateway.ChatCompletions)
 	media.POST("/videos", middleware.RejectConflictingRequestFields(), selectTarget("video"), billing, middleware.GroupModelAllowlist(), func(c *gin.Context) {
 		h.OpenAIGateway.SeedanceVideoDispatch(c)
 		if !c.IsAborted() {
@@ -375,8 +441,8 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 		}
 		c.Next()
 	}
-	media.GET("/videos/:request_id", validateTask, billing, h.OpenAIGateway.SeedanceVideoStatus)
-	media.GET("/videos/:request_id/content", validateTask, billing, h.OpenAIGateway.SeedanceVideoContent)
+	media.GET("/videos/:request_id", validateTask, h.OpenAIGateway.BindCanvasSeedanceTaskKey, billing, h.OpenAIGateway.SeedanceVideoStatus)
+	media.GET("/videos/:request_id/content", validateTask, h.OpenAIGateway.BindCanvasSeedanceTaskKey, billing, h.OpenAIGateway.SeedanceVideoContent)
 }
 
 func bindCanvasJSON(c *gin.Context, body any) bool {
