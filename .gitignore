@@ -138,6 +138,7 @@ docs/*
 !docs/admin-api-keys.md
 !docs/mcp.md
 !docs/COMPOSE_UPDATES.md
+!docs/CANVAS_INTEGRATION.md
 !docs/seedance-user-api.md
 !docs/PAYMENT.md
 !docs/PAYMENT_CN.md

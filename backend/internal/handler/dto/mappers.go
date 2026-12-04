@@ -81,10 +81,14 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 	if k == nil {
 		return nil
 	}
+	key := k.Key
+	if service.IsCanvasBillingKey(key) {
+		key = ""
+	}
 	out := &APIKey{
 		ID:                 k.ID,
 		UserID:             k.UserID,
-		Key:                k.Key,
+		Key:                key,
 		Name:               k.Name,
 		GroupID:            k.GroupID,
 		Status:             k.Status,
@@ -797,19 +801,20 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
 	return &AdminUsageLog{
-		UsageLog:                usageLog,
-		UpstreamModel:           l.UpstreamModel,
-		UpstreamReasoningEffort: adminUpstreamReasoningEffort(l),
-		UpstreamResponseModel:   l.UpstreamResponseModel,
-		UpstreamModelMismatch:   l.UpstreamModelMismatch,
-		ChannelID:               l.ChannelID,
-		ModelMappingChain:       l.ModelMappingChain,
-		UpstreamRequestID:       l.UpstreamRequestID,
-		BillingTier:             l.BillingTier,
-		AccountRateMultiplier:   l.AccountRateMultiplier,
-		AccountStatsCost:        l.AccountStatsCost,
-		IPAddress:               l.IPAddress,
-		Account:                 AccountSummaryFromService(l.Account),
+		UsageLog:                        usageLog,
+		UpstreamModel:                   l.UpstreamModel,
+		UpstreamReasoningEffort:         l.ReasoningEffort,
+		UpstreamResponseReasoningEffort: l.UpstreamResponseReasoningEffort,
+		UpstreamResponseModel:           l.UpstreamResponseModel,
+		UpstreamModelMismatch:           l.UpstreamModelMismatch,
+		ChannelID:                       l.ChannelID,
+		ModelMappingChain:               l.ModelMappingChain,
+		UpstreamRequestID:               l.UpstreamRequestID,
+		BillingTier:                     l.BillingTier,
+		AccountRateMultiplier:           l.AccountRateMultiplier,
+		AccountStatsCost:                l.AccountStatsCost,
+		IPAddress:                       l.IPAddress,
+		Account:                         AccountSummaryFromService(l.Account),
 	}
 }
 
@@ -821,21 +826,6 @@ func userFacingReasoningEffort(l *service.UsageLog) *string {
 		return &requested
 	}
 	return l.ReasoningEffort
-}
-
-func adminUpstreamReasoningEffort(l *service.UsageLog) *string {
-	if l == nil {
-		return nil
-	}
-	forwarded := strings.TrimSpace(derefString(l.ReasoningEffort))
-	if forwarded == "" {
-		return nil
-	}
-	requested := userFacingReasoningEffort(l)
-	if requested != nil && service.NormalizeMaxReasoningEffort(*requested) == service.NormalizeMaxReasoningEffort(forwarded) {
-		return nil
-	}
-	return &forwarded
 }
 
 func derefString(value *string) string {

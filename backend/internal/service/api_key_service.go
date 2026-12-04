@@ -403,6 +403,9 @@ func (s *APIKeyService) GenerateKey() (string, error) {
 
 // ValidateCustomKey 验证自定义API Key格式
 func (s *APIKeyService) ValidateCustomKey(key string) error {
+	if IsCanvasBillingKey(key) {
+		return ErrAPIKeyInvalidChars
+	}
 	// 检查长度
 	if len(key) < 16 {
 		return ErrAPIKeyTooShort
@@ -736,6 +739,13 @@ func (s *APIKeyService) GetByID(ctx context.Context, id int64) (*APIKey, error) 
 
 // GetByKey 根据Key字符串获取API Key（用于认证）
 func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, error) {
+	if IsCanvasBillingKey(key) {
+		return nil, ErrAPIKeyNotFound
+	}
+	return s.getByKey(ctx, key)
+}
+
+func (s *APIKeyService) getByKey(ctx context.Context, key string) (*APIKey, error) {
 	// 非 UTF-8 的 key 不可能存在（生成和自定义的 key 都是 ASCII），且 Postgres 会以
 	// invalid byte sequence 拒绝该参数；直接按不存在处理，避免返回 500。
 	if len(key) == 0 || len(key) > MaxAPIKeyCredentialBytes || !utf8.ValidString(key) {
@@ -804,6 +814,9 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	// 验证所有权
 	if apiKey.UserID != userID {
 		return nil, ErrInsufficientPerms
+	}
+	if IsCanvasBillingKey(apiKey.Key) && req.GroupID != nil {
+		return nil, ErrGroupNotAllowed
 	}
 
 	// 验证 IP 白名单格式

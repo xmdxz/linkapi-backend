@@ -277,6 +277,17 @@ func TestUpstreamResponseModelObserverServiceTierAnthropicSpeed(t *testing.T) {
 	})
 }
 
+func TestObservedUpstreamResponseReasoningEffort(t *testing.T) {
+	observer := &upstreamResponseModelObserver{}
+	observer.ObserveOpenAI([]byte(`{"response":{"model":"gpt-6.1-sol","reasoning":{"effort":"max"}}}`), "response.created")
+	require.Empty(t, observer.ReasoningEffort())
+	observer.ObserveOpenAI([]byte(`{"response":{"model":"gpt-6.1-sol","reasoning":{"effort":"high"}}}`), "response.completed")
+	require.Equal(t, "high", observer.ReasoningEffort())
+	observer = &upstreamResponseModelObserver{}
+	observer.ObserveOpenAI([]byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"none"}}`), "")
+	require.Equal(t, "none", observer.ReasoningEffort())
+}
+
 func TestObservedUpstreamResponseServiceTierFromContext(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(nil)

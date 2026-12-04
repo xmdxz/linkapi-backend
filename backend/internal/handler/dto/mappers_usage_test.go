@@ -205,11 +205,13 @@ func TestUsageLogFromService_UsersSeeRequestedReasoningEffortOnly(t *testing.T) 
 
 	requested := "max"
 	forwarded := "xhigh"
+	reported := "high"
 	log := &service.UsageLog{
-		RequestID:                "req_effort",
-		Model:                    "gpt-5.4",
-		ReasoningEffort:          &forwarded,
-		RequestedReasoningEffort: &requested,
+		RequestID:                       "req_effort",
+		Model:                           "gpt-5.4",
+		ReasoningEffort:                 &forwarded,
+		RequestedReasoningEffort:        &requested,
+		UpstreamResponseReasoningEffort: &reported,
 	}
 
 	userDTO := UsageLogFromService(log)
@@ -226,15 +228,17 @@ func TestUsageLogFromService_UsersSeeRequestedReasoningEffortOnly(t *testing.T) 
 	require.NoError(t, err)
 	require.Contains(t, string(userJSON), `"reasoning_effort":"max"`)
 	require.NotContains(t, string(userJSON), "upstream_reasoning_effort")
+	require.NotContains(t, string(userJSON), "upstream_response_reasoning_effort")
 	require.NotContains(t, string(userJSON), "requested_reasoning_effort")
 
 	adminJSON, err := json.Marshal(adminDTO)
 	require.NoError(t, err)
 	require.Contains(t, string(adminJSON), `"reasoning_effort":"max"`)
 	require.Contains(t, string(adminJSON), `"upstream_reasoning_effort":"xhigh"`)
+	require.Contains(t, string(adminJSON), `"upstream_response_reasoning_effort":"high"`)
 }
 
-func TestUsageLogFromService_OmitsUpstreamReasoningEffortWhenUnmapped(t *testing.T) {
+func TestUsageLogFromService_PreservesMatchingUpstreamReasoningEffortForAdmin(t *testing.T) {
 	t.Parallel()
 
 	effort := "high"
@@ -248,11 +252,12 @@ func TestUsageLogFromService_OmitsUpstreamReasoningEffortWhenUnmapped(t *testing
 	adminDTO := UsageLogFromServiceAdmin(log)
 	require.NotNil(t, adminDTO.ReasoningEffort)
 	require.Equal(t, effort, *adminDTO.ReasoningEffort)
-	require.Nil(t, adminDTO.UpstreamReasoningEffort)
+	require.Equal(t, &effort, adminDTO.UpstreamReasoningEffort)
 
 	adminJSON, err := json.Marshal(adminDTO)
 	require.NoError(t, err)
-	require.NotContains(t, string(adminJSON), "upstream_reasoning_effort")
+	require.Contains(t, string(adminJSON), `"upstream_reasoning_effort":"high"`)
+	require.NotContains(t, string(adminJSON), "upstream_response_reasoning_effort")
 }
 
 func TestUsageLogFromService_FallsBackToLegacyModelWhenRequestedModelMissing(t *testing.T) {

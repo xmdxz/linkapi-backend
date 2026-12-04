@@ -95,6 +95,11 @@ func UpstreamResponseModel(v string) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldUpstreamResponseModel, v))
 }
 
+// UpstreamResponseReasoningEffort applies equality check predicate on the "upstream_response_reasoning_effort" field. It's identical to UpstreamResponseReasoningEffortEQ.
+func UpstreamResponseReasoningEffort(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldUpstreamResponseReasoningEffort, v))
+}
+
 // UpstreamModelMismatch applies equality check predicate on the "upstream_model_mismatch" field. It's identical to UpstreamModelMismatchEQ.
 func UpstreamModelMismatch(v bool) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldUpstreamModelMismatch, v))
@@ -708,6 +713,81 @@ func UpstreamResponseModelEqualFold(v string) predicate.UsageLog {
 // UpstreamResponseModelContainsFold applies the ContainsFold predicate on the "upstream_response_model" field.
 func UpstreamResponseModelContainsFold(v string) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldContainsFold(FieldUpstreamResponseModel, v))
+}
+
+// UpstreamResponseReasoningEffortEQ applies the EQ predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortNEQ applies the NEQ predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortNEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortIn applies the In predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldUpstreamResponseReasoningEffort, vs...))
+}
+
+// UpstreamResponseReasoningEffortNotIn applies the NotIn predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortNotIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldUpstreamResponseReasoningEffort, vs...))
+}
+
+// UpstreamResponseReasoningEffortGT applies the GT predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortGT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortGTE applies the GTE predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortGTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortLT applies the LT predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortLT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortLTE applies the LTE predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortLTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortContains applies the Contains predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortContains(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContains(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortHasPrefix applies the HasPrefix predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortHasPrefix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasPrefix(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortHasSuffix applies the HasSuffix predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortHasSuffix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasSuffix(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortIsNil applies the IsNil predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldUpstreamResponseReasoningEffort))
+}
+
+// UpstreamResponseReasoningEffortNotNil applies the NotNil predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldUpstreamResponseReasoningEffort))
+}
+
+// UpstreamResponseReasoningEffortEqualFold applies the EqualFold predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortEqualFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEqualFold(FieldUpstreamResponseReasoningEffort, v))
+}
+
+// UpstreamResponseReasoningEffortContainsFold applies the ContainsFold predicate on the "upstream_response_reasoning_effort" field.
+func UpstreamResponseReasoningEffortContainsFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContainsFold(FieldUpstreamResponseReasoningEffort, v))
 }
 
 // UpstreamModelMismatchEQ applies the EQ predicate on the "upstream_model_mismatch" field.

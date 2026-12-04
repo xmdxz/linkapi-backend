@@ -25,12 +25,12 @@ import (
 )
 
 func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
-	const input = `[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":"high"}}]`
+	const input = `[{"type":"configuration_update","reasoning":{"effort":"max"}},{"role":"user","content":"hello"}]`
 	const body = `{"model":"gpt-6.1-sol","input":` + input + `,"reasoning":{"effort":"medium"}}`
 	upstream := newAstraProCapturedUpstream(&http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"id":"resp_effort","model":"gpt-6.1-sol","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":1}}`)),
+		Body:       io.NopCloser(strings.NewReader(`{"id":"resp_effort","model":"gpt-6.1-sol","status":"completed","reasoning":{"effort":"high"},"output":[],"usage":{"input_tokens":10,"output_tokens":1}}`)),
 	})
 	account := service.Account{
 		ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
@@ -56,9 +56,13 @@ func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 	require.Equal(t, "medium", gjson.GetBytes(bodies[0], "reasoning.effort").String())
 	require.JSONEq(t, input, gjson.GetBytes(bodies[0], "input").Raw)
 	require.Len(t, usageRepo.created, 1)
-	log := dto.UsageLogFromService(<-usageRepo.created)
+	stored := <-usageRepo.created
+	log := dto.UsageLogFromService(stored)
 	require.NotNil(t, log.ReasoningEffort)
-	require.Equal(t, "high", *log.ReasoningEffort)
+	require.Equal(t, "max", *log.ReasoningEffort)
+	adminLog := dto.UsageLogFromServiceAdmin(stored)
+	require.Equal(t, "medium", *adminLog.UpstreamReasoningEffort)
+	require.Equal(t, "high", *adminLog.UpstreamResponseReasoningEffort)
 }
 
 type compatEffortPolicyUpstream struct {

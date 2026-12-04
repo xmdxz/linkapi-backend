@@ -21,6 +21,14 @@ import (
 // POST /v1/images/generations
 // POST /v1/images/edits
 func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
+	h.images(c, "")
+}
+
+func (h *OpenAIGatewayHandler) CanvasImages(model string) gin.HandlerFunc {
+	return func(c *gin.Context) { h.images(c, model) }
+}
+
+func (h *OpenAIGatewayHandler) images(c *gin.Context, requiredModel string) {
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
 
@@ -74,6 +82,10 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		return
 	}
 	requestModel := parsed.Model
+	if requiredModel != "" && requestModel != requiredModel {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "The configured canvas image model is required")
+		return
+	}
 	ensureCompositeTargetPlatform(c, apiKey, requestModel)
 	clientRequestModel := clientRequestedModel(c, requestModel)
 	routingModel := requestModel

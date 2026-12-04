@@ -33,9 +33,10 @@ type upstreamResponseModelObserver struct {
 	// firstTier holds the first non-terminal tier declaration; it is discarded
 	// when later non-terminal declarations disagree. terminalTier comes from a
 	// terminal event and always wins.
-	firstTier         string
-	firstTierConflict bool
-	terminalTier      string
+	firstTier               string
+	firstTierConflict       bool
+	terminalTier            string
+	reportedReasoningEffort string
 }
 
 func (o *upstreamResponseModelObserver) Observe(model string, terminal bool) {
@@ -72,6 +73,11 @@ func (o *upstreamResponseModelObserver) ObserveOpenAI(payload []byte, eventType 
 	model := firstValidTrimmedGJSONString(payload, "response.model", "model")
 	terminal := isUpstreamResponseModelTerminalEvent(eventType)
 	o.Observe(model, terminal)
+	if terminal || model != "" && strings.TrimSpace(eventType) == "" {
+		if effort := normalizeReportedOpenAIReasoningEffort(firstValidTrimmedGJSONString(payload, "response.reasoning.effort", "reasoning.effort")); effort != "" {
+			o.reportedReasoningEffort = effort
+		}
+	}
 	// Every payload that declares a service tier also declares a model, so
 	// model-free delta frames skip the extra lookups entirely.
 	if model == "" {
@@ -215,6 +221,20 @@ func observedUpstreamResponseModelConflict(c *gin.Context) bool {
 
 func observedUpstreamResponseServiceTier(c *gin.Context) string {
 	return upstreamResponseModelObserverFromContext(c).ServiceTier()
+}
+
+func (o *upstreamResponseModelObserver) ReasoningEffort() string {
+	if o == nil {
+		return ""
+	}
+	return o.reportedReasoningEffort
+}
+
+func normalizeReportedOpenAIReasoningEffort(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "none") {
+		return "none"
+	}
+	return NormalizeMaxReasoningEffort(raw)
 }
 
 // resolvedOpenAIUpstreamServiceTierFromObserver preserves the final outbound

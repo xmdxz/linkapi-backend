@@ -1,0 +1,40 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestCanvasModelsDiscoverCompatibleGroupModels(t *testing.T) {
+	group := &Group{}
+	accounts := []Account{
+		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Credentials: map[string]any{
+			"model_mapping": map[string]any{"gpt-image-2": "gpt-image-2", "gpt-image-2.6-*": "gpt-image-2.6-*", "gpt-6": "gpt-6"},
+		}},
+		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Credentials: map[string]any{
+			"base_url": "https://video.example.test", openAIEndpointCapabilitiesCredentialKey: []string{string(OpenAIEndpointCapabilitySeedanceNewAPI)},
+			"model_mapping": map[string]any{"seedance-2.5": "seedance-2.5", "video-fast": "seedance-2.5-fast", "gpt-6": "gpt-6"},
+		}},
+		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: false, Credentials: map[string]any{
+			"model_mapping": map[string]any{"gpt-image-1": "gpt-image-1"},
+		}},
+	}
+	require.Equal(t, []CanvasModel{
+		{Kind: "image", Model: "gpt-image-2"}, {Kind: "image", Model: "gpt-image-2.6-flare"}, {Kind: "image", Model: "gpt-image-2.6-sunburst"},
+		{Kind: "video", Model: "seedance-2.5"}, {Kind: "video", Model: "video-fast"},
+	}, canvasModels(group, accounts, "", canvasModelRules{}))
+	group.ModelAllowlist = GroupModelAllowlist{Enabled: true, Models: []string{"gpt-image-2.6-flare", "video-fast", "gpt-6"}}
+	require.Equal(t, []CanvasModel{{Kind: "image", Model: "gpt-image-2.6-flare"}, {Kind: "video", Model: "video-fast"}}, canvasModels(group, accounts, "", canvasModelRules{}))
+	require.Empty(t, canvasModels(group, accounts, "gpt-image-2", canvasModelRules{}))
+	require.Empty(t, canvasModels(group, accounts, "gpt-6", canvasModelRules{}))
+	require.Equal(t, []CanvasModel{{Kind: "video", Model: "video-fast"}}, canvasModels(group, accounts, "video-fast", canvasModelRules{}))
+}
+
+func TestCanvasModelsUnmappedSeedanceAccountIsNotImageUpstream(t *testing.T) {
+	account := Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Credentials: map[string]any{
+		"base_url": "https://video.example.test", openAIEndpointCapabilitiesCredentialKey: []string{string(OpenAIEndpointCapabilitySeedanceNewAPI)},
+	}}
+	require.Equal(t, []CanvasModel{{Kind: "video", Model: SeedanceModel}}, canvasModels(&Group{}, []Account{account}, "", canvasModelRules{}))
+	require.Empty(t, canvasModels(&Group{}, []Account{account}, "gpt-image-2", canvasModelRules{}))
+}

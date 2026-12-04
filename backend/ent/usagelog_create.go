@@ -99,6 +99,20 @@ func (_c *UsageLogCreate) SetNillableUpstreamResponseModel(v *string) *UsageLogC
 	return _c
 }
 
+// SetUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field.
+func (_c *UsageLogCreate) SetUpstreamResponseReasoningEffort(v string) *UsageLogCreate {
+	_c.mutation.SetUpstreamResponseReasoningEffort(v)
+	return _c
+}
+
+// SetNillableUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableUpstreamResponseReasoningEffort(v *string) *UsageLogCreate {
+	if v != nil {
+		_c.SetUpstreamResponseReasoningEffort(*v)
+	}
+	return _c
+}
+
 // SetUpstreamModelMismatch sets the "upstream_model_mismatch" field.
 func (_c *UsageLogCreate) SetUpstreamModelMismatch(v bool) *UsageLogCreate {
 	_c.mutation.SetUpstreamModelMismatch(v)
@@ -857,6 +871,11 @@ func (_c *UsageLogCreate) check() error {
 			return &ValidationError{Name: "upstream_response_model", err: fmt.Errorf(`ent: validator failed for field "UsageLog.upstream_response_model": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.UpstreamResponseReasoningEffort(); ok {
+		if err := usagelog.UpstreamResponseReasoningEffortValidator(v); err != nil {
+			return &ValidationError{Name: "upstream_response_reasoning_effort", err: fmt.Errorf(`ent: validator failed for field "UsageLog.upstream_response_reasoning_effort": %w`, err)}
+		}
+	}
 	if v, ok := _c.mutation.ModelMappingChain(); ok {
 		if err := usagelog.ModelMappingChainValidator(v); err != nil {
 			return &ValidationError{Name: "model_mapping_chain", err: fmt.Errorf(`ent: validator failed for field "UsageLog.model_mapping_chain": %w`, err)}
@@ -1028,6 +1047,10 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.UpstreamResponseModel(); ok {
 		_spec.SetField(usagelog.FieldUpstreamResponseModel, field.TypeString, value)
 		_node.UpstreamResponseModel = &value
+	}
+	if value, ok := _c.mutation.UpstreamResponseReasoningEffort(); ok {
+		_spec.SetField(usagelog.FieldUpstreamResponseReasoningEffort, field.TypeString, value)
+		_node.UpstreamResponseReasoningEffort = &value
 	}
 	if value, ok := _c.mutation.UpstreamModelMismatch(); ok {
 		_spec.SetField(usagelog.FieldUpstreamModelMismatch, field.TypeBool, value)
@@ -1433,6 +1456,24 @@ func (u *UsageLogUpsert) UpdateUpstreamResponseModel() *UsageLogUpsert {
 // ClearUpstreamResponseModel clears the value of the "upstream_response_model" field.
 func (u *UsageLogUpsert) ClearUpstreamResponseModel() *UsageLogUpsert {
 	u.SetNull(usagelog.FieldUpstreamResponseModel)
+	return u
+}
+
+// SetUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field.
+func (u *UsageLogUpsert) SetUpstreamResponseReasoningEffort(v string) *UsageLogUpsert {
+	u.Set(usagelog.FieldUpstreamResponseReasoningEffort, v)
+	return u
+}
+
+// UpdateUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateUpstreamResponseReasoningEffort() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldUpstreamResponseReasoningEffort)
+	return u
+}
+
+// ClearUpstreamResponseReasoningEffort clears the value of the "upstream_response_reasoning_effort" field.
+func (u *UsageLogUpsert) ClearUpstreamResponseReasoningEffort() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldUpstreamResponseReasoningEffort)
 	return u
 }
 
@@ -2343,6 +2384,27 @@ func (u *UsageLogUpsertOne) UpdateUpstreamResponseModel() *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) ClearUpstreamResponseModel() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearUpstreamResponseModel()
+	})
+}
+
+// SetUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field.
+func (u *UsageLogUpsertOne) SetUpstreamResponseReasoningEffort(v string) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetUpstreamResponseReasoningEffort(v)
+	})
+}
+
+// UpdateUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateUpstreamResponseReasoningEffort() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateUpstreamResponseReasoningEffort()
+	})
+}
+
+// ClearUpstreamResponseReasoningEffort clears the value of the "upstream_response_reasoning_effort" field.
+func (u *UsageLogUpsertOne) ClearUpstreamResponseReasoningEffort() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearUpstreamResponseReasoningEffort()
 	})
 }
 
@@ -3541,6 +3603,27 @@ func (u *UsageLogUpsertBulk) UpdateUpstreamResponseModel() *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) ClearUpstreamResponseModel() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearUpstreamResponseModel()
+	})
+}
+
+// SetUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field.
+func (u *UsageLogUpsertBulk) SetUpstreamResponseReasoningEffort(v string) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetUpstreamResponseReasoningEffort(v)
+	})
+}
+
+// UpdateUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateUpstreamResponseReasoningEffort() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateUpstreamResponseReasoningEffort()
+	})
+}
+
+// ClearUpstreamResponseReasoningEffort clears the value of the "upstream_response_reasoning_effort" field.
+func (u *UsageLogUpsertBulk) ClearUpstreamResponseReasoningEffort() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearUpstreamResponseReasoningEffort()
 	})
 }
 

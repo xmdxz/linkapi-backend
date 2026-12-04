@@ -117,13 +117,13 @@
           <span v-if="isSecondBilledVideo(row)" data-testid="video-resolution-cell" class="text-sm font-medium text-gray-900 dark:text-white">
             {{ row.video_resolution || '-' }}
           </span>
-          <div v-else-if="hasReasoningEffortMapping(row)" data-testid="reasoning-effort-cell" class="space-y-0.5 text-xs">
-            <div class="font-medium text-gray-900 dark:text-white">
-              {{ formatReasoningEffort(row.reasoning_effort) }}
-            </div>
-            <div class="text-gray-500 dark:text-gray-400">
-              <span class="mr-0.5">↳</span>{{ formatReasoningEffort(row.upstream_reasoning_effort) }}
-            </div>
+          <div v-else-if="showUpstreamEndpoint && hasReasoningEffortDetails(row)" data-testid="reasoning-effort-cell" class="grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-xs">
+            <span class="text-gray-400 dark:text-gray-500" :title="t('usage.requestedReasoningEffort')">{{ t('usage.requestedReasoningEffortShort') }}</span>
+            <span class="font-medium text-gray-700 dark:text-gray-300">{{ formatAdminReasoningEffort(row.reasoning_effort) }}</span>
+            <span class="text-gray-400 dark:text-gray-500" :title="t('usage.outboundReasoningEffort')">{{ t('usage.outboundReasoningEffortShort') }}</span>
+            <span class="font-medium text-gray-700 dark:text-gray-300">{{ formatAdminReasoningEffort(row.upstream_reasoning_effort) }}</span>
+            <span class="text-gray-400 dark:text-gray-500" :title="t('usage.reportedReasoningEffort')">{{ t('usage.reportedReasoningEffortShort') }}</span>
+            <span class="font-medium text-gray-700 dark:text-gray-300">{{ formatAdminReasoningEffort(row.upstream_response_reasoning_effort) }}</span>
           </div>
           <span v-else data-testid="reasoning-effort-cell" class="text-sm text-gray-900 dark:text-white">
             {{ formatReasoningEffort(row.reasoning_effort) }}
@@ -593,7 +593,7 @@ import { useI18n } from 'vue-i18n'
 import { adminUsageAPI } from '@/api/admin/usage'
 import { getVideoCostDetails as getUserVideoCostDetails } from '@/api/usage'
 import { useAppStore } from '@/stores/app'
-import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
+import { formatAdminReasoningEffort, formatDateTime, formatReasoningEffort } from '@/utils/format'
 import { getTooltipPosition } from '@/utils/floatingPanel'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
@@ -701,11 +701,8 @@ const downloadUsageVideo = async (id: number) => {
 
 const showIpGeoToolbar = computed(() => props.columns.some((col) => col.key === 'ip_address'))
 
-const hasReasoningEffortMapping = (row: AdminUsageLog): boolean => {
-  const requested = row.reasoning_effort?.trim() || ''
-  const forwarded = row.upstream_reasoning_effort?.trim() || ''
-  return requested !== '' && forwarded !== '' && !reasoningEffortValuesEqual(requested, forwarded)
-}
+const hasReasoningEffortDetails = (row: AdminUsageLog): boolean =>
+  [row.reasoning_effort, row.upstream_reasoning_effort, row.upstream_response_reasoning_effort].some((effort) => Boolean(effort?.trim()))
 
 const sentUpstreamModel = (row: AdminUsageLog): string => row.upstream_model?.trim() || row.model?.trim() || ''
 

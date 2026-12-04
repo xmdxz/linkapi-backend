@@ -40,6 +40,7 @@ type RelayResult struct {
 	// ResponseServiceTier is the raw service_tier declared by the last terminal
 	// response event; "" when the upstream never declared one.
 	ResponseServiceTier     string
+	ResponseReasoningEffort string
 	Usage                   Usage
 	RequestID               string
 	TerminalEventType       string
@@ -51,16 +52,17 @@ type RelayResult struct {
 }
 
 type RelayTurnResult struct {
-	RequestModel          string
-	ResponseModel         string
-	ResponseModelConflict bool
-	ResponseServiceTier   string
-	Usage                 Usage
-	RequestID             string
-	TerminalEventType     string
-	StartedAt             time.Time
-	Duration              time.Duration
-	FirstTokenMs          *int
+	RequestModel            string
+	ResponseModel           string
+	ResponseModelConflict   bool
+	ResponseServiceTier     string
+	ResponseReasoningEffort string
+	Usage                   Usage
+	RequestID               string
+	TerminalEventType       string
+	StartedAt               time.Time
+	Duration                time.Duration
+	FirstTokenMs            *int
 }
 
 type RelayExit struct {
@@ -104,22 +106,23 @@ type RelayTraceEvent struct {
 }
 
 type relayState struct {
-	usage                   Usage
-	turnUsage               Usage
-	turnWroteDownstream     atomic.Bool
-	requestModelMu          sync.RWMutex
-	requestModel            string
-	pendingTurnStart        atomic.Pointer[time.Time]
-	lastResponseID          string
-	lastResponseModel       string
-	lastResponseServiceTier string
-	responseConflict        bool
-	terminalEventType       string
-	firstTokenMs            *int
-	turnTimingByID          map[string]*relayTurnTiming
-	activeTurn              *relayTurnTiming
-	pendingBareError        *observedUpstreamEvent
-	isFirstTokenEvent       func(eventType string, message []byte) bool
+	usage                       Usage
+	turnUsage                   Usage
+	turnWroteDownstream         atomic.Bool
+	requestModelMu              sync.RWMutex
+	requestModel                string
+	pendingTurnStart            atomic.Pointer[time.Time]
+	lastResponseID              string
+	lastResponseModel           string
+	lastResponseServiceTier     string
+	lastResponseReasoningEffort string
+	responseConflict            bool
+	terminalEventType           string
+	firstTokenMs                *int
+	turnTimingByID              map[string]*relayTurnTiming
+	activeTurn                  *relayTurnTiming
+	pendingBareError            *observedUpstreamEvent
+	isFirstTokenEvent           func(eventType string, message []byte) bool
 }
 
 type relayExitSignal struct {
@@ -130,16 +133,17 @@ type relayExitSignal struct {
 }
 
 type observedUpstreamEvent struct {
-	terminal            bool
-	eventType           string
-	responseID          string
-	usage               Usage
-	startedAt           time.Time
-	responseModel       string
-	responseConflict    bool
-	responseServiceTier string
-	duration            time.Duration
-	firstToken          *int
+	terminal                bool
+	eventType               string
+	responseID              string
+	usage                   Usage
+	startedAt               time.Time
+	responseModel           string
+	responseConflict        bool
+	responseServiceTier     string
+	responseReasoningEffort string
+	duration                time.Duration
+	firstToken              *int
 }
 
 type relayTurnTiming struct {
@@ -803,6 +807,7 @@ func observeUpstreamMessage(
 		return observed
 	}
 	observeRelayTurnResponseServiceTier(turnTiming, firstRelayResponseServiceTier(message))
+	observed.responseReasoningEffort = gjson.GetBytes(message, "response.reasoning.effort").Str
 	state.terminalEventType = eventType
 	if eventType == "error" {
 		// Some Responses servers emit error immediately before response.failed.
@@ -855,6 +860,7 @@ func finalizeObservedRelayTerminal(state *relayState, observed observedUpstreamE
 	}
 	observed.usage = finalizeRelayTurnUsage(state)
 	observed.terminal = true
+	state.lastResponseReasoningEffort = observed.responseReasoningEffort
 	responseID := strings.TrimSpace(observed.responseID)
 	if responseID != "" {
 		state.lastResponseID = responseID
@@ -897,16 +903,17 @@ func emitTurnComplete(
 		requestModel = state.currentRequestModel()
 	}
 	onTurnComplete(RelayTurnResult{
-		RequestModel:          requestModel,
-		ResponseModel:         observed.responseModel,
-		ResponseModelConflict: observed.responseConflict,
-		ResponseServiceTier:   observed.responseServiceTier,
-		Usage:                 observed.usage,
-		RequestID:             responseID,
-		TerminalEventType:     observed.eventType,
-		StartedAt:             observed.startedAt,
-		Duration:              observed.duration,
-		FirstTokenMs:          openAIWSRelayCloneIntPtr(observed.firstToken),
+		RequestModel:            requestModel,
+		ResponseModel:           observed.responseModel,
+		ResponseModelConflict:   observed.responseConflict,
+		ResponseServiceTier:     observed.responseServiceTier,
+		ResponseReasoningEffort: observed.responseReasoningEffort,
+		Usage:                   observed.usage,
+		RequestID:               responseID,
+		TerminalEventType:       observed.eventType,
+		StartedAt:               observed.startedAt,
+		Duration:                observed.duration,
+		FirstTokenMs:            openAIWSRelayCloneIntPtr(observed.firstToken),
 	})
 }
 
@@ -1267,6 +1274,7 @@ func enrichResult(result *RelayResult, state *relayState, duration time.Duration
 	result.ResponseModel = state.lastResponseModel
 	result.ResponseModelConflict = state.responseConflict
 	result.ResponseServiceTier = state.lastResponseServiceTier
+	result.ResponseReasoningEffort = state.lastResponseReasoningEffort
 	result.Usage = state.usage
 	result.RequestID = state.lastResponseID
 	result.TerminalEventType = state.terminalEventType

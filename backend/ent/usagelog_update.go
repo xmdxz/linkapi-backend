@@ -162,6 +162,26 @@ func (_u *UsageLogUpdate) ClearUpstreamResponseModel() *UsageLogUpdate {
 	return _u
 }
 
+// SetUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field.
+func (_u *UsageLogUpdate) SetUpstreamResponseReasoningEffort(v string) *UsageLogUpdate {
+	_u.mutation.SetUpstreamResponseReasoningEffort(v)
+	return _u
+}
+
+// SetNillableUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableUpstreamResponseReasoningEffort(v *string) *UsageLogUpdate {
+	if v != nil {
+		_u.SetUpstreamResponseReasoningEffort(*v)
+	}
+	return _u
+}
+
+// ClearUpstreamResponseReasoningEffort clears the value of the "upstream_response_reasoning_effort" field.
+func (_u *UsageLogUpdate) ClearUpstreamResponseReasoningEffort() *UsageLogUpdate {
+	_u.mutation.ClearUpstreamResponseReasoningEffort()
+	return _u
+}
+
 // SetUpstreamModelMismatch sets the "upstream_model_mismatch" field.
 func (_u *UsageLogUpdate) SetUpstreamModelMismatch(v bool) *UsageLogUpdate {
 	_u.mutation.SetUpstreamModelMismatch(v)
@@ -1103,6 +1123,11 @@ func (_u *UsageLogUpdate) check() error {
 			return &ValidationError{Name: "upstream_response_model", err: fmt.Errorf(`ent: validator failed for field "UsageLog.upstream_response_model": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.UpstreamResponseReasoningEffort(); ok {
+		if err := usagelog.UpstreamResponseReasoningEffortValidator(v); err != nil {
+			return &ValidationError{Name: "upstream_response_reasoning_effort", err: fmt.Errorf(`ent: validator failed for field "UsageLog.upstream_response_reasoning_effort": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.ModelMappingChain(); ok {
 		if err := usagelog.ModelMappingChainValidator(v); err != nil {
 			return &ValidationError{Name: "model_mapping_chain", err: fmt.Errorf(`ent: validator failed for field "UsageLog.model_mapping_chain": %w`, err)}
@@ -1200,6 +1225,12 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.UpstreamResponseModelCleared() {
 		_spec.ClearField(usagelog.FieldUpstreamResponseModel, field.TypeString)
+	}
+	if value, ok := _u.mutation.UpstreamResponseReasoningEffort(); ok {
+		_spec.SetField(usagelog.FieldUpstreamResponseReasoningEffort, field.TypeString, value)
+	}
+	if _u.mutation.UpstreamResponseReasoningEffortCleared() {
+		_spec.ClearField(usagelog.FieldUpstreamResponseReasoningEffort, field.TypeString)
 	}
 	if value, ok := _u.mutation.UpstreamModelMismatch(); ok {
 		_spec.SetField(usagelog.FieldUpstreamModelMismatch, field.TypeBool, value)
@@ -1727,6 +1758,26 @@ func (_u *UsageLogUpdateOne) SetNillableUpstreamResponseModel(v *string) *UsageL
 // ClearUpstreamResponseModel clears the value of the "upstream_response_model" field.
 func (_u *UsageLogUpdateOne) ClearUpstreamResponseModel() *UsageLogUpdateOne {
 	_u.mutation.ClearUpstreamResponseModel()
+	return _u
+}
+
+// SetUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field.
+func (_u *UsageLogUpdateOne) SetUpstreamResponseReasoningEffort(v string) *UsageLogUpdateOne {
+	_u.mutation.SetUpstreamResponseReasoningEffort(v)
+	return _u
+}
+
+// SetNillableUpstreamResponseReasoningEffort sets the "upstream_response_reasoning_effort" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableUpstreamResponseReasoningEffort(v *string) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetUpstreamResponseReasoningEffort(*v)
+	}
+	return _u
+}
+
+// ClearUpstreamResponseReasoningEffort clears the value of the "upstream_response_reasoning_effort" field.
+func (_u *UsageLogUpdateOne) ClearUpstreamResponseReasoningEffort() *UsageLogUpdateOne {
+	_u.mutation.ClearUpstreamResponseReasoningEffort()
 	return _u
 }
 
@@ -2684,6 +2735,11 @@ func (_u *UsageLogUpdateOne) check() error {
 			return &ValidationError{Name: "upstream_response_model", err: fmt.Errorf(`ent: validator failed for field "UsageLog.upstream_response_model": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.UpstreamResponseReasoningEffort(); ok {
+		if err := usagelog.UpstreamResponseReasoningEffortValidator(v); err != nil {
+			return &ValidationError{Name: "upstream_response_reasoning_effort", err: fmt.Errorf(`ent: validator failed for field "UsageLog.upstream_response_reasoning_effort": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.ModelMappingChain(); ok {
 		if err := usagelog.ModelMappingChainValidator(v); err != nil {
 			return &ValidationError{Name: "model_mapping_chain", err: fmt.Errorf(`ent: validator failed for field "UsageLog.model_mapping_chain": %w`, err)}
@@ -2798,6 +2854,12 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if _u.mutation.UpstreamResponseModelCleared() {
 		_spec.ClearField(usagelog.FieldUpstreamResponseModel, field.TypeString)
+	}
+	if value, ok := _u.mutation.UpstreamResponseReasoningEffort(); ok {
+		_spec.SetField(usagelog.FieldUpstreamResponseReasoningEffort, field.TypeString, value)
+	}
+	if _u.mutation.UpstreamResponseReasoningEffortCleared() {
+		_spec.ClearField(usagelog.FieldUpstreamResponseReasoningEffort, field.TypeString)
 	}
 	if value, ok := _u.mutation.UpstreamModelMismatch(); ok {
 		_spec.SetField(usagelog.FieldUpstreamModelMismatch, field.TypeBool, value)

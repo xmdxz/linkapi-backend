@@ -229,6 +229,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/canvas',
+    name: 'CanvasLaunch',
+    component: () => import('@/views/user/CanvasLaunchView.vue'),
+    meta: { requiresAuth: true, title: 'Canvas', titleKey: 'nav.canvas' }
+  },
+  {
     path: '/usage',
     name: 'Usage',
     component: () => import('@/views/user/UsageView.vue'),

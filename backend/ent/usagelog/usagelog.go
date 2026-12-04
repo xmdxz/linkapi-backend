@@ -30,6 +30,8 @@ const (
 	FieldUpstreamModel = "upstream_model"
 	// FieldUpstreamResponseModel holds the string denoting the upstream_response_model field in the database.
 	FieldUpstreamResponseModel = "upstream_response_model"
+	// FieldUpstreamResponseReasoningEffort holds the string denoting the upstream_response_reasoning_effort field in the database.
+	FieldUpstreamResponseReasoningEffort = "upstream_response_reasoning_effort"
 	// FieldUpstreamModelMismatch holds the string denoting the upstream_model_mismatch field in the database.
 	FieldUpstreamModelMismatch = "upstream_model_mismatch"
 	// FieldChannelID holds the string denoting the channel_id field in the database.
@@ -172,6 +174,7 @@ var Columns = []string{
 	FieldRequestedModel,
 	FieldUpstreamModel,
 	FieldUpstreamResponseModel,
+	FieldUpstreamResponseReasoningEffort,
 	FieldUpstreamModelMismatch,
 	FieldChannelID,
 	FieldModelMappingChain,
@@ -236,6 +239,8 @@ var (
 	UpstreamModelValidator func(string) error
 	// UpstreamResponseModelValidator is a validator for the "upstream_response_model" field. It is called by the builders before save.
 	UpstreamResponseModelValidator func(string) error
+	// UpstreamResponseReasoningEffortValidator is a validator for the "upstream_response_reasoning_effort" field. It is called by the builders before save.
+	UpstreamResponseReasoningEffortValidator func(string) error
 	// ModelMappingChainValidator is a validator for the "model_mapping_chain" field. It is called by the builders before save.
 	ModelMappingChainValidator func(string) error
 	// BillingTierValidator is a validator for the "billing_tier" field. It is called by the builders before save.
@@ -348,6 +353,11 @@ func ByUpstreamModel(opts ...sql.OrderTermOption) OrderOption {
 // ByUpstreamResponseModel orders the results by the upstream_response_model field.
 func ByUpstreamResponseModel(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldUpstreamResponseModel, opts...).ToFunc()
+}
+
+// ByUpstreamResponseReasoningEffort orders the results by the upstream_response_reasoning_effort field.
+func ByUpstreamResponseReasoningEffort(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldUpstreamResponseReasoningEffort, opts...).ToFunc()
 }
 
 // ByUpstreamModelMismatch orders the results by the upstream_model_mismatch field.

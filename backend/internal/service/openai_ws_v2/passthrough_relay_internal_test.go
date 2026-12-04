@@ -758,17 +758,18 @@ func TestObserveUpstreamMessage_ResponseServiceTierOnlyFromTerminalEvents(t *tes
 
 	created := observeUpstreamMessage(
 		state,
-		[]byte(`{"type":"response.created","response":{"id":"resp_1","model":"gpt-5.6-sol","service_tier":"priority"}}`),
+		[]byte(`{"type":"response.created","response":{"id":"resp_1","model":"gpt-5.6-sol","service_tier":"priority","reasoning":{"effort":"max"}}}`),
 		startAt,
 		nowFn,
 		nil,
 	)
 	require.False(t, created.terminal)
 	require.Equal(t, "", created.responseServiceTier)
+	require.Empty(t, created.responseReasoningEffort)
 
 	completed := observeUpstreamMessage(
 		state,
-		[]byte(`{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5.6-sol","service_tier":"default","usage":{"input_tokens":1,"output_tokens":2}}}`),
+		[]byte(`{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5.6-sol","service_tier":"default","reasoning":{"effort":"high"},"usage":{"input_tokens":1,"output_tokens":2}}}`),
 		startAt,
 		nowFn,
 		nil,
@@ -779,10 +780,12 @@ func TestObserveUpstreamMessage_ResponseServiceTierOnlyFromTerminalEvents(t *tes
 	var turn RelayTurnResult
 	emitTurnComplete(func(result RelayTurnResult) { turn = result }, state, completed)
 	require.Equal(t, "default", turn.ResponseServiceTier)
+	require.Equal(t, "high", turn.ResponseReasoningEffort)
 
 	var result RelayResult
 	enrichResult(&result, state, now.Sub(startAt))
 	require.Equal(t, "default", result.ResponseServiceTier)
+	require.Equal(t, "high", result.ResponseReasoningEffort)
 
 	// A later turn without any declaration must not inherit the previous one.
 	observeUpstreamMessage(state, []byte(`{"type":"response.created","response":{"id":"resp_2","model":"gpt-5.6-sol"}}`), startAt, nowFn, nil)
@@ -794,4 +797,5 @@ func TestObserveUpstreamMessage_ResponseServiceTierOnlyFromTerminalEvents(t *tes
 		nil,
 	)
 	require.Equal(t, "", second.responseServiceTier)
+	require.Empty(t, second.responseReasoningEffort)
 }

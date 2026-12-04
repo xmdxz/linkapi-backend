@@ -295,6 +295,14 @@ export function formatReasoningEffort(effort: string | null | undefined): string
   }
 }
 
+export function formatAdminReasoningEffort(effort: string | null | undefined): string {
+  switch (normalizeReasoningEffortKey(effort)) {
+    case 'none': return 'None'
+    case 'minimal': return 'Minimal'
+    default: return formatReasoningEffort(effort)
+  }
+}
+
 export function reasoningEffortValuesEqual(
   left: string | null | undefined,
   right: string | null | undefined,

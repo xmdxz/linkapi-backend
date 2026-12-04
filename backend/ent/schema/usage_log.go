@@ -59,6 +59,10 @@ func (UsageLog) Fields() []ent.Field {
 			MaxLen(200).
 			Optional().
 			Nillable(),
+		field.String("upstream_response_reasoning_effort").
+			MaxLen(20).
+			Optional().
+			Nillable(),
 		// UpstreamModelMismatch is tri-state: NULL means the upstream response did
 		// not declare a model (or predates this field); false/true means observed.
 		field.Bool("upstream_model_mismatch").

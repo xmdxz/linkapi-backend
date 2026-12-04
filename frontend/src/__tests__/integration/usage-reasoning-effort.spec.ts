@@ -196,6 +196,7 @@ const adminMappedLog = {
   user: { email: 'liu.jialin@code-dance.com' },
   account: { name: 'codex-wang' },
   upstream_reasoning_effort: 'xhigh',
+  upstream_response_reasoning_effort: 'high',
 }
 
 const sharedPageStubs = {
@@ -259,7 +260,7 @@ describe('usage reasoning effort page display', () => {
     expect(wrapper.text()).not.toContain('XHigh')
   })
 
-  it('admin usage page shows requested and mapped effort after the column is enabled', async () => {
+  it('admin usage page distinguishes requested, outbound and upstream-reported effort', async () => {
     const wrapper = mount(AdminUsageView, {
       global: {
         stubs: {
@@ -276,21 +277,17 @@ describe('usage reasoning effort page display', () => {
     })
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="reasoning-effort-cell"]').exists()).toBe(false)
-
-    await wrapper.get('[data-testid="usage-column-settings"]').trigger('click')
-    await wrapper.get('[data-testid="usage-column-toggle-reasoning_effort"]').trigger('click')
-    await flushPromises()
-
     const cell = reasoningCellText(wrapper)
     expect(cell).toContain('Max')
     expect(cell).toContain('XHigh')
-    expect(cell).toContain('↳')
+    expect(cell).toContain('High')
+    expect(cell).toContain('usage.reportedReasoningEffortShort')
+    expect(wrapper.get('[title="usage.reportedReasoningEffort"]').text()).toBe('usage.reportedReasoningEffortShort')
   })
 
-  it('admin usage page shows a single value when reasoning effort was not mapped', async () => {
+  it('admin usage page leaves unrecorded upstream effort blank', async () => {
     adminList.mockResolvedValue({
-      items: [{ ...adminMappedLog, request_id: 'req-admin-plain', reasoning_effort: 'high', upstream_reasoning_effort: null }],
+      items: [{ ...adminMappedLog, request_id: 'req-admin-plain', reasoning_effort: 'high', upstream_reasoning_effort: null, upstream_response_reasoning_effort: null }],
       total: 1,
       pages: 1,
     })
@@ -311,12 +308,9 @@ describe('usage reasoning effort page display', () => {
     })
     await flushPromises()
 
-    await wrapper.get('[data-testid="usage-column-settings"]').trigger('click')
-    await wrapper.get('[data-testid="usage-column-toggle-reasoning_effort"]').trigger('click')
-    await flushPromises()
-
     const cell = reasoningCellText(wrapper)
     expect(cell).toContain('High')
-    expect(cell).not.toContain('↳')
+    expect(wrapper.get('[data-testid="reasoning-effort-cell"]').findAll('span').map((span) => span.text()).slice(-2))
+      .toEqual(['usage.reportedReasoningEffortShort', '-'])
   })
 })

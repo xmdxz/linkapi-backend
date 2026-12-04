@@ -255,8 +255,9 @@ type OpenAIForwardResult struct {
 	UpstreamModel string
 	// UpstreamResponseModel is captured from the raw successful upstream
 	// response before any client-facing rewrite or protocol conversion.
-	UpstreamResponseModel         string
-	UpstreamResponseModelConflict bool
+	UpstreamResponseModel           string
+	UpstreamResponseReasoningEffort string
+	UpstreamResponseModelConflict   bool
 	// UpstreamResponseServiceTier is the tier the upstream reports having used
 	// (response service_tier: "priority" / "default" / "flex" / ...); "" when not declared.
 	UpstreamResponseServiceTier string
