@@ -99,6 +99,7 @@ type SeedanceTask struct {
 	Usage            *SeedanceUsage
 	CreatedAt        time.Time
 	CompletedAt      time.Time
+	Failure          *seedanceFailure `json:",omitempty"`
 	Revision         uint64
 }
 
@@ -126,6 +127,7 @@ type SeedanceService struct {
 	keys    *APIKeyService
 	store   SeedanceTaskStore
 	billing SeedanceBillingRepository
+	ops     seedanceErrorRecorder
 	stop    context.CancelFunc
 	done    chan struct{}
 }
@@ -324,6 +326,13 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		if task.UpstreamID == "" {
 			task.UpstreamID = response.TaskID
 		}
+		if response.Status == "failed" || response.Status == "cancelled" {
+			if !seedanceProviderID.MatchString(task.UpstreamID) {
+				task.UpstreamID = ""
+			}
+			next = s.markUpstreamFailure(task, response, response.Status, status)
+			break
+		}
 		if seedanceProviderID.MatchString(task.UpstreamID) {
 			task.Status = "queued"
 			break
@@ -335,9 +344,7 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		next = time.Time{}
 		slog.Warn("Seedance submission requires reconciliation", "task_id", task.ID, "account_id", task.AccountID)
 	case status == 400 || status == 401 || status == 403 || status == 404 || status == 413 || status == 415 || status == 422 || status == 429:
-		task.Status = "failed"
-		task.CompletedAt = time.Now().UTC()
-		next = time.Time{}
+		next = s.markUpstreamFailure(task, response, "failed", status)
 	}
 	var saveErr error
 	for range 3 {
@@ -349,6 +356,7 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 	if saveErr != nil {
 		if errors.Is(saveErr, ErrSeedanceConflict) && task.UpstreamID != "" {
 			task.UpstreamID, task.Status = "", "submission_unknown"
+			task.Failure, task.CompletedAt = nil, time.Time{}
 			slog.Warn("Seedance submission requires reconciliation", "task_id", task.ID, "account_id", task.AccountID)
 			if err := s.store.Update(saveCtx, task, time.Time{}); err == nil {
 				return task, nil
@@ -525,12 +533,12 @@ func (s *SeedanceService) jsonRequest(ctx context.Context, account *Account, tar
 		return result, 0, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return result, res.StatusCode, nil
-	}
 	const maxResponse = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if err != nil || len(raw) > maxResponse || json.Unmarshal(raw, &result) != nil {
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			return seedanceResponse{}, res.StatusCode, nil
+		}
 		return result, res.StatusCode, ErrSeedanceUnavailable
 	}
 	return result, res.StatusCode, nil

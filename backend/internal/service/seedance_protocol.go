@@ -377,13 +377,15 @@ type SeedanceUsage struct {
 }
 
 type seedanceResponse struct {
-	ID       string          `json:"id"`
-	TaskID   string          `json:"task_id"`
-	Status   string          `json:"status"`
-	Size     string          `json:"size"`
-	Seconds  json.RawMessage `json:"seconds"`
-	Usage    json.RawMessage `json:"usage"`
-	Progress json.RawMessage `json:"progress"`
+	ID         string          `json:"id"`
+	TaskID     string          `json:"task_id"`
+	Status     string          `json:"status"`
+	Size       string          `json:"size"`
+	Seconds    json.RawMessage `json:"seconds"`
+	Usage      json.RawMessage `json:"usage"`
+	Progress   json.RawMessage `json:"progress"`
+	Error      json.RawMessage `json:"error"`
+	Diagnostic json.RawMessage `json:"diagnostic"`
 }
 
 func (r seedanceResponse) finalUsage(referenceCount int, model string) *SeedanceUsage {

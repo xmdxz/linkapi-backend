@@ -98,6 +98,8 @@ curl -fsS "$BASE_URL/v1/videos" \
 
 保存提交响应的 `id` 为 `TASK_ID`。轮询 `GET /v1/videos/{id}`，`queued`、`in_progress` 时继续等待，`failed` 或 `cancelled` 时停止并检查 `error`。状态为 `completed` 后，响应含最终 `usage.seconds` 和 `usage.reference_video_seconds`，通过内容接口下载，不要在查询响应中查找下载 URL。
 
+两种协议中，查询返回 HTTP `200` 只表示查到任务，是否生成成功以响应的 `status` 为准。失败响应有 `error.code` 和 `error.message`；上游未提供可公开原因时返回通用提示。失败不计入用量、不扣费。
+
 ```bash
 curl -fsS "$BASE_URL/v1/videos/$TASK_ID" \
   -H "Authorization: Bearer $API_KEY"

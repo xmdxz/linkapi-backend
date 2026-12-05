@@ -297,7 +297,8 @@ func seedanceVideoView(task *service.SeedanceTask) gin.H {
 		view["completed_at"] = task.CompletedAt.Unix()
 	}
 	if status == "failed" || status == "cancelled" {
-		view["error"] = gin.H{"code": "video_generation_failed", "message": "Video generation " + status}
+		code, message := task.PublicFailure("video_generation_failed")
+		view["error"] = gin.H{"code": code, "message": message}
 	}
 	return view
 }

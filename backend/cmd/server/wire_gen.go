@@ -177,7 +177,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	opsService := service.ProvideOpsService(opsRepository, settingRepository, configConfig, accountRepository, userRepository, concurrencyService, gatewayService, openAIGatewayService, geminiMessagesCompatService, antigravityGatewayService, opsSystemLogSink, settingService, authCacheInvalidationWorker, apiKeyService)
 	seedanceTaskStore := repository.NewSeedanceTaskStore(redisClient)
 	seedanceBillingRepository := repository.NewSeedanceBillingRepository(db)
-	seedanceService := service.ProvideSeedanceService(openAIGatewayService, apiKeyService, seedanceTaskStore, seedanceBillingRepository)
+	seedanceService := service.ProvideSeedanceService(openAIGatewayService, apiKeyService, seedanceTaskStore, seedanceBillingRepository, opsService)
 	usageHandler := handler.NewUsageHandler(usageService, apiKeyService, opsService, settingService, channelService, seedanceService)
 	redeemHandler := handler.NewRedeemHandler(redeemService)
 	subscriptionHandler := handler.NewSubscriptionHandler(subscriptionService)

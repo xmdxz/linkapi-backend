@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -72,13 +73,20 @@ func (r *opsRepository) InsertErrorLog(ctx context.Context, input *service.OpsIn
 		return 0, fmt.Errorf("nil input")
 	}
 
+	query := insertOpsErrorLogSQL
+	if input.ErrorSource == service.OpsErrorSourceUpstreamTask {
+		query += " ON CONFLICT (request_id) WHERE error_source = 'upstream_task' DO NOTHING"
+	}
 	var id int64
 	err := r.db.QueryRowContext(
 		ctx,
-		insertOpsErrorLogSQL+" RETURNING id",
+		query+" RETURNING id",
 		opsInsertErrorLogArgs(input)...,
 	).Scan(&id)
 	if err != nil {
+		if input.ErrorSource == service.OpsErrorSourceUpstreamTask && errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
 		return 0, err
 	}
 	return id, nil

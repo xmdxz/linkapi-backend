@@ -105,8 +105,11 @@ func ProvideOAuthRefreshAPI(accountRepo AccountRepository, tokenCache GeminiToke
 	return NewOAuthRefreshAPI(accountRepo, tokenCache)
 }
 
-func ProvideSeedanceService(gateway *OpenAIGatewayService, keys *APIKeyService, store SeedanceTaskStore, billing SeedanceBillingRepository) *SeedanceService {
+func ProvideSeedanceService(gateway *OpenAIGatewayService, keys *APIKeyService, store SeedanceTaskStore, billing SeedanceBillingRepository, ops *OpsService) *SeedanceService {
 	svc := NewSeedanceService(gateway, keys, store, billing)
+	if ops != nil {
+		svc.ops = ops
+	}
 	svc.Start()
 	return svc
 }

@@ -61,6 +61,8 @@ func (s *SeedanceService) poll(ctx context.Context, id string) error {
 		return s.store.Update(ctx, task, time.Time{})
 	case "settling":
 		return s.settle(ctx, task)
+	case "failed", "cancelled":
+		return s.recordUpstreamFailure(ctx, task)
 	case "queued", "in_progress", "metering_pending", "needs_review", "query_blocked", "submission_unknown":
 		if task.UpstreamID == "" {
 			return nil
@@ -89,9 +91,8 @@ func (s *SeedanceService) poll(ctx context.Context, id string) error {
 	case "submission_unknown", "needs_review", "query_blocked":
 		task.Status = response.Status
 	case "failed", "cancelled":
-		task.Status = response.Status
-		task.CompletedAt = time.Now().UTC()
-		return s.store.Update(ctx, task, time.Time{})
+		next = s.markUpstreamFailure(task, response, response.Status, code)
+		return s.store.Update(ctx, task, next)
 	case "completed":
 		if usage := response.finalUsage(task.ReferenceVideos, task.UpstreamModel); usage != nil {
 			for _, size := range seedanceSizes[task.Resolution] {

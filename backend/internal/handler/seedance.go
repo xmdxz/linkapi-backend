@@ -93,7 +93,8 @@ func seedanceArkView(task *service.SeedanceTask, downloadURL string) gin.H {
 		view["content"] = gin.H{"video_url": downloadURL}
 	}
 	if status == "failed" || status == "cancelled" {
-		view["error"] = gin.H{"code": "VideoGenerationFailed", "message": "Video generation " + status}
+		code, message := task.PublicFailure("VideoGenerationFailed")
+		view["error"] = gin.H{"code": code, "message": message}
 	}
 	return view
 }
