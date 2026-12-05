@@ -233,11 +233,8 @@ func translateSeedanceArkRequest(body []byte, idempotencyKey string) ([]byte, er
 			role = "first_frame"
 		}
 		ref := map[string]string{kind: value}
-		if asset, found := strings.CutPrefix(value, "asset://"); found {
-			if !seedanceAssetID.MatchString(asset) {
-				return nil, errors.New("unsupported upstream asset ID format")
-			}
-			ref = map[string]string{"asset_id": asset}
+		if strings.HasPrefix(value, "asset://") {
+			return nil, errors.New("NewAPI requires an HTTP(S) URL or inline media instead of asset://")
 		}
 		switch {
 		case role == "reference_"+media:

@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 )
@@ -17,7 +19,27 @@ const (
 	SeedanceModel      = "seedance-2.5"
 	SeedanceBodyLimit  = 64 << 20
 	SeedanceTaskPrefix = "video_seedance_"
+	seedanceStandard   = "seedance-2.0"
+	seedanceFast       = "seedance-2.0-fast"
 )
+
+func seedanceModelFamily(model string) string {
+	switch model {
+	case seedanceStandard, seedanceStandard + "-seconds":
+		return seedanceStandard
+	case seedanceFast, seedanceFast + "-seconds":
+		return seedanceFast
+	default:
+		return SeedanceModel
+	}
+}
+
+func seedanceMaxSeconds(model string) int {
+	if seedanceModelFamily(model) != SeedanceModel {
+		return 15
+	}
+	return 30
+}
 
 var seedanceRatios = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"}
 var seedanceSizes = map[string][]string{
@@ -32,11 +54,34 @@ type SeedanceRequest struct {
 	Size                     string
 	Resolution               string
 	ReferenceVideos          int
+	referenceImages          int
+	referenceAudios          int
 	ReferenceSecondsEstimate decimal.Decimal
 	ClientRequestID          string
 	Model                    string
 	InboundEndpoint          string
 	ClientIP                 string
+}
+
+func (r *SeedanceRequest) validateUpstreamModel(model string) error {
+	maximum := seedanceMaxSeconds(model)
+	if r.Seconds > maximum {
+		return fmt.Errorf("seconds must be an integer from 4 to %d for this Seedance model", maximum)
+	}
+	if maximum == 30 {
+		return nil
+	}
+	if r.Resolution != "480p" && r.Resolution != "720p" {
+		return errors.New("Seedance 2.0 models support only 480p and 720p")
+	}
+	if r.referenceImages > 9 || r.ReferenceVideos > 3 || r.referenceAudios > 3 ||
+		r.referenceImages+r.ReferenceVideos+r.referenceAudios > 12 {
+		return errors.New("Seedance 2.0 models support at most 9 images, 3 videos, 3 audio files and 12 references in total")
+	}
+	if r.referenceAudios > 0 && r.referenceImages == 0 && r.ReferenceVideos == 0 {
+		return errors.New("Seedance 2.0 models require an image or video with reference audio")
+	}
+	return nil
 }
 
 func ParseNewAPISeedanceRequest(contentType string, body []byte) (*SeedanceRequest, error) {
@@ -164,12 +209,19 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 	}
 	hasFrames := output["first_frame"] != nil || output["last_frame"] != nil
 	count := counts["image"] + counts["video"] + counts["audio"]
+	if hasFrames && count > 0 {
+		return nil, errors.New("first/last frames cannot be combined with reference images, videos or audio")
+	}
 	if (mode == "t2v" && (hasFrames || count > 0)) || (mode == "reference" && (hasFrames || count == 0)) {
 		return nil, errors.New("reference media and frames must match the requested mode")
 	}
 	visual := counts["image"] > 0 || counts["video"] > 0
-	if strings.TrimSpace(prompt) == "" && !visual && !hasFrames {
-		return nil, errors.New("prompt or a reference image, video or frame is required")
+	promptLimit := 10000
+	if hasFrames {
+		promptLimit = 5000
+	}
+	if strings.TrimSpace(prompt) == "" || utf8.RuneCountInString(prompt) > promptLimit {
+		return nil, fmt.Errorf("prompt must contain 1 to %d characters and cannot be blank", promptLimit)
 	}
 	size, resolution, err := seedanceSize(input, mode, visual)
 	if err != nil {
@@ -184,7 +236,8 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 		}
 		if len(metadata) == 1 {
 			clientID, ok = seedanceString(metadata["client_request_id"])
-			if !ok || len(clientID) > 200 || strings.ContainsAny(clientID, "/\\\x00\r\n") {
+			if !ok || clientID == "" || strings.TrimSpace(clientID) != clientID || utf8.RuneCountInString(clientID) > 200 ||
+				strings.ContainsAny(clientID, "/\\") || strings.ContainsFunc(clientID, func(char rune) bool { return char < 0x20 || char == 0x7f }) {
 				return nil, errors.New("invalid metadata.client_request_id")
 			}
 		}
@@ -197,7 +250,8 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 			return nil, errors.New("reference_video_seconds must be a number from 0 to 30.2 and requires a reference video when nonzero")
 		}
 	}
-	return &SeedanceRequest{fields: output, Seconds: seconds, Size: size, Resolution: resolution, ReferenceVideos: counts["video"], ReferenceSecondsEstimate: estimate, ClientRequestID: clientID, Model: model}, nil
+	return &SeedanceRequest{fields: output, Seconds: seconds, Size: size, Resolution: resolution, ReferenceVideos: counts["video"],
+		referenceImages: counts["image"], referenceAudios: counts["audio"], ReferenceSecondsEstimate: estimate, ClientRequestID: clientID, Model: model}, nil
 }
 
 func seedanceSize(fields map[string]json.RawMessage, mode string, visual bool) (string, string, error) {
@@ -231,7 +285,6 @@ func seedanceSize(fields map[string]json.RawMessage, mode string, visual bool) (
 	return "", "", errors.New("provide a supported size or matching resolution and aspect_ratio")
 }
 
-var seedanceAssetID = regexp.MustCompile(`^asset_[a-f0-9]{32}$`)
 var seedanceProviderID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$`)
 var seedanceBase64 = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
 var seedanceDecimal = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?$`)
@@ -240,26 +293,29 @@ var seedanceDigits = regexp.MustCompile(`^[0-9]+$`)
 func seedanceReference(raw json.RawMessage, kind string) (map[string]string, error) {
 	field := kind + "_url"
 	ref := map[string]string{}
-	if value, ok := seedanceString(raw); kind == "image" && ok {
+	if value, ok := seedanceString(raw); ok {
 		ref[field] = value
 	} else if json.Unmarshal(raw, &ref) != nil || len(ref) != 1 {
 		return nil, fmt.Errorf("invalid %s reference", kind)
 	}
-	if seedanceAssetID.MatchString(ref["asset_id"]) {
-		return ref, nil
-	}
 	value, ok := ref[field]
+	if !ok {
+		value, ok = ref["url"]
+	}
 	if !ok {
 		return nil, fmt.Errorf("invalid %s reference", kind)
 	}
+	value = strings.TrimSpace(value)
 	if header, encoded, inline := strings.Cut(value, ";base64,"); inline && strings.HasPrefix(value, "data:") {
 		allowed := false
+		limit := 32 << 20
 		switch kind {
 		case "image":
 			allowed = header == "data:image/png" || header == "data:image/jpeg" || header == "data:image/gif"
 		case "video":
 			allowed = header == "data:video/mp4"
 		case "audio":
+			limit = 15 << 20
 			switch header {
 			case "data:audio/mp3", "data:audio/mpeg":
 				header, allowed = "data:audio/mpeg", true
@@ -268,18 +324,17 @@ func seedanceReference(raw json.RawMessage, kind string) (map[string]string, err
 			}
 		}
 		size := len(encoded)/4*3 - (len(encoded) - len(strings.TrimRight(encoded, "=")))
-		if !allowed || size <= 0 || size > 32<<20 || len(encoded)%4 != 0 || !seedanceBase64.MatchString(encoded) {
+		if !allowed || size <= 0 || size > limit || len(encoded)%4 != 0 || !seedanceBase64.MatchString(encoded) {
 			return nil, fmt.Errorf("invalid inline %s reference", kind)
 		}
-		ref[field] = header + ";base64," + encoded
-		return ref, nil
+		return map[string]string{field: header + ";base64," + encoded}, nil
 	}
 	parsed, err := url.Parse(value)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
-		strings.ContainsAny(value, " \t\r\n") || (kind != "image" && (parsed.User != nil || strings.Contains(value, "#"))) {
+	if err != nil || (!strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://")) || parsed.Hostname() == "" ||
+		parsed.User != nil || strings.ContainsAny(value, "#\\") || strings.ContainsFunc(value, unicode.IsSpace) {
 		return nil, fmt.Errorf("invalid %s reference URL", kind)
 	}
-	return ref, nil
+	return map[string]string{field: value}, nil
 }
 
 func seedanceJSON(value any) json.RawMessage {
@@ -331,9 +386,10 @@ type seedanceResponse struct {
 	Progress json.RawMessage `json:"progress"`
 }
 
-func (r seedanceResponse) finalUsage(referenceCount int) *SeedanceUsage {
+func (r seedanceResponse) finalUsage(referenceCount int, model string) *SeedanceUsage {
+	maximum := seedanceMaxSeconds(model)
 	if r.Usage == nil && referenceCount == 0 {
-		if seconds, ok := seedanceSeconds(r.Seconds, true); ok {
+		if seconds, ok := seedanceSeconds(r.Seconds, true); ok && seconds <= maximum {
 			return &SeedanceUsage{1, "final", seconds, "0"}
 		}
 	}
@@ -349,7 +405,7 @@ func (r seedanceResponse) finalUsage(referenceCount int) *SeedanceUsage {
 	seconds, validSeconds := seedanceSeconds(usage.Seconds, false)
 	reference, validReference := seedanceNumber(usage.Reference)
 	minimum := decimal.New(int64(referenceCount)*18, -1)
-	if !validSeconds || !validReference || reference.LessThan(minimum) ||
+	if !validSeconds || seconds > maximum || !validReference || reference.LessThan(minimum) ||
 		reference.GreaterThan(decimal.New(302, -1)) || (referenceCount == 0 && !reference.IsZero()) {
 		return nil
 	}

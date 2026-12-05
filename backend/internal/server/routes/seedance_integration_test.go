@@ -109,18 +109,19 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if payload.Prompt == "ark" && payload.Model != "configured-upstream-model" {
+			if payload.Prompt == "ark" && payload.Model != "seedance-2.0-fast-seconds" {
 				t.Errorf("unexpected Ark upstream model: %q", payload.Model)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if payload.Prompt == "standard" && (payload.Model != "seedance-2.0-seconds" || payload.Size != "1280x720") {
+				t.Errorf("unexpected standard upstream model or size: %q, %q", payload.Model, payload.Size)
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			n := submits.Add(1)
 			upstreamID := fmt.Sprintf("provider_%d", n)
-			prompt := payload.Prompt
-			if len(prompt) > 32<<20 {
-				prompt = "large"
-			}
-			upstreamTasks.Store(upstreamID, prompt)
+			upstreamTasks.Store(upstreamID, payload.Prompt)
 			if payload.Prompt == "unknown" {
 				w.WriteHeader(http.StatusBadGateway)
 				return
@@ -152,6 +153,8 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 			return
 		}
 		switch prompt {
+		case "standard":
+			_, _ = io.WriteString(w, `{"status":"completed","usage":{"version":1,"state":"final","seconds":4,"reference_video_seconds":2.5}}`)
 		case "fail":
 			_, _ = io.WriteString(w, `{"status":"failed","url":"https://private.invalid"}`)
 		case "reference":
@@ -177,7 +180,9 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	account := client.Account.Create().SetName(marker).SetPlatform(service.PlatformOpenAI).SetType(service.AccountTypeAPIKey).
 		SetCredentials(map[string]any{"base_url": mock.URL, "api_key": "seedance-test-upstream",
 			"openai_capabilities": []string{"seedance_newapi"},
-			"model_mapping":       map[string]any{"seedance-2.5": "seedance-2.5", "managed-ark-model": "configured-upstream-model"}}).
+			"model_mapping": map[string]any{
+				"seedance-2.5": "seedance-2.5", "managed-ark-model": "seedance-2.0-fast-seconds", "seedance-2.0": "seedance-2.0-seconds",
+			}}).
 		SetConcurrency(20).SetSchedulable(true).SaveX(ctx)
 	client.AccountGroup.Create().SetAccountID(account.ID).SetGroupID(group.ID).SaveX(ctx)
 	newKey := func(name string) *ent.APIKey {
@@ -202,8 +207,11 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		{Platform: service.PlatformOpenAI, Models: []string{"seedance-2.5"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
 			{TierLabel: "480p", PerRequestPrice: &price480}, {TierLabel: "720p", PerRequestPrice: &price720}, {TierLabel: "1080p", PerRequestPrice: &price1080},
 		}},
-		{Platform: service.PlatformOpenAI, Models: []string{"configured-upstream-model"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
+		{Platform: service.PlatformOpenAI, Models: []string{"seedance-2.0-fast-seconds"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
 			{TierLabel: "480p", PerRequestPrice: &arkPrice},
+		}},
+		{Platform: service.PlatformOpenAI, Models: []string{"seedance-2.0-seconds"}, BillingMode: service.BillingModeVideo, Intervals: []service.PricingInterval{
+			{TierLabel: "720p", PerRequestPrice: &price720},
 		}},
 	}
 	cost720 := 0.50
@@ -396,8 +404,8 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	require.Equal(t, int64(4), submits.Load())
 	assertCharges(owner.ID, 14.9375, 11.0625, 3)
 
-	large := strings.Replace(plain, `"plain"`, `"`+strings.Repeat("x", (32<<20)+1)+`"`, 1)
-	large = strings.Replace(large, "case-plain", "case-large", 1)
+	large := strings.TrimSuffix(strings.Replace(plain, "case-plain", "case-large", 1), "}") +
+		`,"reference_images":["data:image/png;base64,` + strings.Repeat("YWFh", (32<<20)/4+1) + `"]}`
 	w = call(http.MethodPost, "/v1/videos", owner.Key,
 		strings.TrimSuffix(plain, "}")+strings.Repeat(" ", 64<<20)+"}", false)
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code, w.Body.String())
@@ -448,6 +456,9 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	const arkBody = `{"model":"managed-ark-model","duration":4,"resolution":"480p","ratio":"16:9",
 		"content":[{"type":"text","text":"ark"}],"metadata":{"client_request_id":"case-ark"}}`
 	before := submits.Load()
+	w = call(http.MethodPost, arkBase, owner.Key, strings.Replace(arkBody, `"duration":4`, `"duration":16`, 1), false)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Equal(t, before, submits.Load())
 	arkID := taskID(call(http.MethodPost, arkBase, owner.Key, arkBody, false))
 	arkPath := arkBase + "/" + arkID
 	require.Equal(t, arkID, taskID(call(http.MethodPost, arkBase, owner.Key, arkBody, false)))
@@ -484,8 +495,10 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, call(http.MethodGet, protectedPath, other.Key, "", true).Code)
 	require.Equal(t, http.StatusPartialContent, call(http.MethodGet, protectedPath, owner.Key, "", true).Code)
 	var arkCount int
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE request_id=$1 AND inbound_endpoint=$2 AND upstream_model=$3 AND ip_address=$4", arkID, arkBase, "configured-upstream-model", "203.0.113.20").Scan(&arkCount))
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE request_id=$1 AND inbound_endpoint=$2 AND upstream_model=$3 AND ip_address=$4", arkID, arkBase, "seedance-2.0-fast-seconds", "203.0.113.20").Scan(&arkCount))
 	require.Equal(t, 1, arkCount)
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT account_stats_cost FROM usage_logs WHERE request_id=$1", arkID).Scan(&supplierCost))
+	require.InDelta(t, 0.24, supplierCost, 1e-9)
 	var usageID int64
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT id FROM usage_logs WHERE request_id=$1", arkID).Scan(&usageID))
 	usagePath := fmt.Sprintf("/test-usage/%d", usageID)
@@ -509,4 +522,22 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 		require.Contains(t, result.Body.String(), `"billable_seconds":"4"`)
 		require.Contains(t, result.Body.String(), `"reference_video_seconds":"0"`)
 	}
+
+	const standardBody = `{"model":"seedance-2.0","prompt":"standard","size":"1280x720","seconds":4,
+		"reference_videos":[{"url":"https://example.test/reference.mp4"}],"metadata":{"client_request_id":"case-standard"}}`
+	client.APIKey.UpdateOneID(owner.ID).SetStatus(service.StatusActive).ExecX(ctx)
+	keyService.InvalidateAuthCacheByKey(ctx, owner.Key)
+	before = submits.Load()
+	w = call(http.MethodPost, "/v1/videos", owner.Key, strings.Replace(standardBody, "1280x720", "1920x1080", 1), false)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Equal(t, before, submits.Load())
+	standardID := taskID(call(http.MethodPost, "/v1/videos", owner.Key, standardBody, false))
+	standardPath := "/v1/videos/" + standardID
+	require.Eventually(t, func() bool {
+		return strings.Contains(call(http.MethodGet, standardPath, owner.Key, "", false).Body.String(), `"status":"completed"`)
+	}, 12*time.Second, 100*time.Millisecond)
+	var actualCost float64
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT account_stats_cost, actual_cost FROM usage_logs WHERE request_id=$1", standardID).Scan(&supplierCost, &actualCost))
+	require.InDelta(t, 1.69, supplierCost, 1e-9)
+	require.InDelta(t, 2.7625, actualCost, 1e-9)
 }

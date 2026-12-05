@@ -93,7 +93,7 @@ func (s *SeedanceService) poll(ctx context.Context, id string) error {
 		task.CompletedAt = time.Now().UTC()
 		return s.store.Update(ctx, task, time.Time{})
 	case "completed":
-		if usage := response.finalUsage(task.ReferenceVideos); usage != nil {
+		if usage := response.finalUsage(task.ReferenceVideos, task.UpstreamModel); usage != nil {
 			for _, size := range seedanceSizes[task.Resolution] {
 				if response.Size == size {
 					task.Size = size

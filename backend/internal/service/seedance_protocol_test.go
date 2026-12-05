@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,7 @@ func TestSeedanceArkBridgeMapsArkDefaults(t *testing.T) {
 
 func TestSeedanceArkBridgeAcceptsFramesAndRejectsIncompatibleOptions(t *testing.T) {
 	request, _, err := ParseSeedanceArkBridgeRequest([]byte(`{"model":"seedance-2.5","content":[
+		{"type":"text","text":"waves"},
 		{"type":"image_url","image_url":{"url":"https://example.test/first.png"}},
 		{"type":"image_url","image_url":{"url":"https://example.test/last.png"},"role":"last_frame"}]}`), "")
 	require.NoError(t, err)
@@ -189,6 +191,85 @@ func TestSeedanceReferenceReservationEstimate(t *testing.T) {
 	}
 }
 
+func TestSeedanceNewAPIModelLimitsAndSupplierPrices(t *testing.T) {
+	for _, sample := range []struct{ model, cost480, cost720 string }{
+		{seedanceStandard, "0.13", "0.26"}, {seedanceStandard + "-seconds", "0.13", "0.26"},
+		{seedanceFast, "0.06", "0.08"}, {seedanceFast + "-seconds", "0.06", "0.08"},
+	} {
+		t.Run(sample.model, func(t *testing.T) {
+			require.Equal(t, sample.cost480, seedanceDefaultSupplierPrice(sample.model, "480p").String())
+			require.Equal(t, sample.cost720, seedanceDefaultSupplierPrice(sample.model, "720p").String())
+			require.True(t, seedanceDefaultSupplierPrice(sample.model, "1080p").IsZero())
+			for _, sampleRequest := range []struct {
+				seconds, size, extra string
+				valid                bool
+			}{
+				{"15", "adaptive-720p", "", true},
+				{"16", "854x480", "", false},
+				{"4", "1920x1080", "", false},
+				{"4", "854x480", `,"reference_audios":["https://example.test/a.wav"]`, false},
+				{"4", "854x480", `,"reference_videos":["https://example.test/v.mp4"],"reference_audios":["https://example.test/a.wav"]`, true},
+				{"4", "854x480", `,"reference_videos":[` + strings.Repeat(`"https://example.test/v.mp4",`, 3) + `"https://example.test/v.mp4"]`, false},
+				{"4", "854x480", `,"reference_images":[` + strings.Repeat(`"https://example.test/i.png",`, 8) + `"https://example.test/i.png"],` +
+					`"reference_videos":["https://example.test/v.mp4"],"reference_audios":["https://example.test/a.wav","https://example.test/b.wav","https://example.test/c.wav"]`, false},
+			} {
+				body := `{"model":"public-alias","prompt":"test","seconds":` + sampleRequest.seconds + `,"size":"` + sampleRequest.size + `"` + sampleRequest.extra + `}`
+				request, err := ParseNewAPISeedanceRequest("application/json", []byte(body))
+				require.NoError(t, err)
+				require.NoError(t, request.validateUpstreamModel(SeedanceModel))
+				if sampleRequest.valid {
+					require.NoError(t, request.validateUpstreamModel(sample.model))
+				} else {
+					require.Error(t, request.validateUpstreamModel(sample.model))
+				}
+			}
+		})
+	}
+	require.Equal(t, "0.55", seedanceDefaultSupplierPrice(SeedanceModel, "720p").String())
+	var response seedanceResponse
+	require.NoError(t, json.Unmarshal([]byte(`{"usage":{"version":1,"state":"final","seconds":16,"reference_video_seconds":2.5}}`), &response))
+	require.Nil(t, response.finalUsage(1, seedanceFast+"-seconds"))
+	require.NotNil(t, response.finalUsage(1, SeedanceModel))
+	require.NoError(t, json.Unmarshal([]byte(`{"usage":{"version":1,"state":"final","seconds":15,"reference_video_seconds":2.5}}`), &response))
+	require.Equal(t, "2.5", response.finalUsage(1, seedanceStandard).ReferenceSeconds.String())
+}
+
+func TestSeedanceNewAPIMediaAndPrompt(t *testing.T) {
+	const base = `{"model":"seedance-2.5","seconds":4,"size":"854x480",`
+	request, err := ParseNewAPISeedanceRequest("application/json", []byte(base+`"prompt":"测试","reference_videos":[{"url":" https://example.test/v.mp4 "}],"reference_audios":["data:audio/x-wav;base64,YQ=="]}`))
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"video_url":"https://example.test/v.mp4"}]`, string(request.fields["reference_videos"]))
+	require.JSONEq(t, `[{"audio_url":"data:audio/wav;base64,YQ=="}]`, string(request.fields["reference_audios"]))
+	for _, fields := range []string{
+		`"reference_images":["https://example.test/i.png"]`,
+		`"prompt":"test","reference_images":[{"asset_id":"asset_00000000000000000000000000000000"}]`,
+		`"prompt":"test","reference_images":["https://example.test/i.png#fragment"]`,
+		`"prompt":"test","reference_images":["https://user@example.test/i.png"]`,
+		`"prompt":"test","first_frame":"https://example.test/i.png","reference_audios":["https://example.test/a.wav"]`,
+		`"prompt":"test","metadata":{"client_request_id":""}`,
+		`"prompt":"test","metadata":{"client_request_id":" invalid "}`,
+		`"prompt":"test","reference_audios":["data:audio/wav;base64,` + strings.Repeat("YWFh", (15<<20)/3+1) + `"]`,
+	} {
+		_, err := ParseNewAPISeedanceRequest("application/json", []byte(base+fields+`}`))
+		require.Error(t, err)
+	}
+	for _, sample := range []struct {
+		extra string
+		limit int
+	}{
+		{"", 10000}, {`,"first_frame":{"url":"https://example.test/i.png"}`, 5000},
+	} {
+		for _, count := range []int{sample.limit, sample.limit + 1} {
+			_, err := ParseNewAPISeedanceRequest("application/json", []byte(base+`"prompt":"`+strings.Repeat("🎬", count)+`"`+sample.extra+`}`))
+			if count == sample.limit {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		}
+	}
+}
+
 func TestSeedanceFinalUsageUsesTrustedSeconds(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
@@ -212,7 +293,7 @@ func TestSeedanceFinalUsageUsesTrustedSeconds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var response seedanceResponse
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &response))
-			usage := response.finalUsage(tt.references)
+			usage := response.finalUsage(tt.references, SeedanceModel)
 			if tt.want == 0 {
 				require.Nil(t, usage)
 				return

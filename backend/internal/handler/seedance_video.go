@@ -316,7 +316,7 @@ func (h *OpenAIGatewayHandler) seedanceError(c *gin.Context, err error) {
 		h.errorResponse(c, http.StatusConflict, "invalid_request_error", err.Error())
 	case errors.Is(err, service.ErrSeedanceTooLarge):
 		h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", err.Error())
-	case errors.Is(err, service.ErrSeedanceModelUnsupported):
+	case errors.Is(err, service.ErrSeedanceModelUnsupported), errors.Is(err, service.ErrSeedanceInvalidRequest):
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	default:
 		h.errorResponse(c, http.StatusServiceUnavailable, "api_error", service.ErrSeedanceUnavailable.Error())

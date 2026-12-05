@@ -1,8 +1,15 @@
-# Seedance 2.5 视频生成 API
+# Seedance 视频生成 API
 
 使用开通 Seedance 的**本站 API Key**。已有火山方舟客户端请选择 **Ark 兼容接口**；已有 `/v1/videos` 客户端请选择 **视频接口**。两种接口使用同一个 Seedance 模型，选择其中一种提交即可，不要把同一个任务提交两次。
 
 以下示例中，`BASE_URL` 是本站提供的 HTTPS API 根地址，不带 `/api/v3` 或 `/v1`；`API_KEY` 从本站「API 密钥」获取。示例模型为 `seedance-2.5`，以你的分组实际开放的模型名为准。提交和查询请使用同一把 Key。
+
+| 规格 | 成片时长 | 分辨率 | 普通参考素材上限 |
+| --- | --- | --- | --- |
+| `seedance-2.5` | 4–30 秒 | 480p / 720p / 1080p | 30 图、10 视频、10 音频，总计 50 项 |
+| `seedance-2.0-seconds` / `seedance-2.0-fast-seconds` | 4–15 秒 | 480p / 720p | 9 图、3 视频、3 音频，总计 12 项；不能只传参考音频 |
+
+两种入口均要求非空提示词（普通模式最多 10000 字符，首尾帧模式最多 5000 字符）。首尾帧不能与普通参考素材混用。素材使用无凭据、无片段的 HTTP(S) URL 或内联 Base64，不支持素材 ID。
 
 ## Ark 兼容接口
 
@@ -46,8 +53,8 @@ curl -fsS "$VIDEO_URL" -o video.mp4
 | 参数 | 支持值 |
 | --- | --- |
 | `content` | 文本、参考图／视频／音频、首帧或首尾帧。见下方素材示例。 |
-| `duration` | 4–30 秒的整数。省略时本站使用 5 秒，不支持 Ark 的 `-1` 自动时长。 |
-| `resolution` | `480p`、`720p`、`1080p`，省略时为 `720p`。 |
+| `duration` | 见模型规格，必须为整数。省略时本站使用 5 秒，不支持 Ark 的 `-1` 自动时长。 |
+| `resolution` | 见模型规格，省略时为 `720p`。 |
 | `ratio` | `adaptive`（默认）、`16:9`、`9:16`、`4:3`、`3:4`、`1:1`、`21:9`。首帧或首尾帧建议使用 `adaptive`。 |
 | 可选兼容值 | `generate_audio:true`、`output_format:"mp4"`、`omni_reference_task_type:"auto"`、`return_last_frame:false`、`draft:false`。 |
 
@@ -62,7 +69,7 @@ curl -fsS "$VIDEO_URL" -o video.mp4
 ]
 ```
 
-首帧用图片项 `role:"first_frame"`，需要首尾帧时再传一个 `role:"last_frame"` 图片项；首尾帧不能与参考图、视频、音频混传。只有参考音频时还须传提示词。素材 URL 必须能由生成服务访问。
+首帧用图片项 `role:"first_frame"`，需要首尾帧时再传一个 `role:"last_frame"` 图片项；首尾帧不能与参考图、视频、音频混传。素材 URL 必须能由生成服务访问。
 
 目前不支持 4K、无声输出、MOV、水印设置、指定全模态子类型、样片、提取尾帧图、回调、列表和取消／删除；也不返回 Ark token 用量。请移除不支持的选项，而不是照搬原生 Ark 的完整请求体。
 
@@ -84,7 +91,7 @@ curl -fsS "$BASE_URL/v1/videos" \
   }'
 ```
 
-- 仅接受 JSON。用 `seconds` 或 `duration` 指定 4–30 秒；若两者都传，值须相同。尺寸可传 `resolution` 加 `aspect_ratio`（同上表），也可单独传 `size`，例如 `854x480` 或 `adaptive-480p`。音频默认开启，只支持 `enable_audio:true`。
+- 仅接受 JSON。用 `seconds` 或 `duration` 指定模型支持的时长；若两者都传，值须相同。尺寸可传 `resolution` 加 `aspect_ratio`（与 Ark `ratio` 取值相同），也可单独传 `size`，例如 `854x480` 或 `adaptive-480p`。音频默认开启，只支持 `enable_audio:true`。
 - 素材可传 `reference_images: [{"image_url":"…"}]`、`reference_videos: [{"video_url":"…"}]`、`reference_audios: [{"audio_url":"…"}]`；首尾帧分别用 `first_frame` 和 `last_frame` 对象，各含一个 `image_url`。素材选择规则同上。
 
 **2. 查询并下载**

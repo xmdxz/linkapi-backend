@@ -30,6 +30,7 @@ var (
 	ErrSeedanceTooLarge         = errors.New("video request exceeds 64 MiB")
 	ErrSeedanceNotReady         = errors.New("video content is not ready")
 	ErrSeedanceModelUnsupported = errors.New("model is not supported by the configured Seedance upstream account")
+	ErrSeedanceInvalidRequest   = errors.New("invalid Seedance request")
 	ErrSeedancePriceMissing     = errors.New("configure a positive per-second video price for this model and resolution in the channel")
 )
 
@@ -41,6 +42,28 @@ const (
 
 var seedanceCost = map[string]decimal.Decimal{
 	"480p": decimal.New(30, -2), "720p": decimal.New(55, -2), "1080p": decimal.New(110, -2),
+}
+
+func seedanceDefaultSupplierPrice(model, resolution string) decimal.Decimal {
+	switch seedanceModelFamily(model) {
+	case seedanceStandard:
+		switch resolution {
+		case "480p":
+			return decimal.New(13, -2)
+		case "720p":
+			return decimal.New(26, -2)
+		}
+	case seedanceFast:
+		switch resolution {
+		case "480p":
+			return decimal.New(6, -2)
+		case "720p":
+			return decimal.New(8, -2)
+		}
+	default:
+		return seedanceCost[resolution]
+	}
+	return decimal.Zero
 }
 
 type SeedanceTask struct {
@@ -234,6 +257,9 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		return nil, ErrSeedanceModelUnsupported
 	}
 	upstreamModel := account.GetMappedModel(routingModel)
+	if err := req.validateUpstreamModel(upstreamModel); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSeedanceInvalidRequest, err)
+	}
 	if current, _ := seedanceString(req.fields["model"]); upstreamModel != current {
 		req.fields["model"] = seedanceJSON(upstreamModel)
 		body, err = json.Marshal(req.fields)
@@ -385,7 +411,7 @@ func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, acco
 			return salePrice, nil
 		}
 	}
-	return seedanceCost[resolution], nil
+	return seedanceDefaultSupplierPrice(model, resolution), nil
 }
 
 func seedanceReplay(task *SeedanceTask, err error, key *APIKey, payloadHash string) (*SeedanceTask, error) {
