@@ -213,6 +213,10 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	router := gin.New()
 	registerCanvasRoutes(router.Group("/api/v1"), &handler.Handlers{OpenAIGateway: &handler.OpenAIGatewayHandler{}},
 		middleware.JWTAuthMiddleware(func(c *gin.Context) {
+			if c.GetHeader("Authorization") != "Bearer console-token" {
+				c.AbortWithStatus(http.StatusUnauthorized)
+				return
+			}
 			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: account.user.ID})
 			c.Next()
 		}), keys, nil, nil, settings, nil, cfg, client, func(_ context.Context, group *service.Group, model string) ([]service.CanvasModel, error) {
@@ -233,12 +237,17 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 			}
 			return nil, nil
 		})
-	request := func(method, path, origin, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	request := func(method, path, origin, body string, cookie *http.Cookie, bearer ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/v1/canvas"+path, strings.NewReader(body))
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", "application/json")
 		if cookie != nil {
 			req.AddCookie(cookie)
+		}
+		if path == "/authorize" {
+			req.Header.Set("Authorization", "Bearer console-token")
+		} else if len(bearer) != 0 {
+			req.Header.Set("Authorization", "Bearer "+bearer[0])
 		}
 		writer := httptest.NewRecorder()
 		router.ServeHTTP(writer, req)
@@ -261,6 +270,18 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	exchange := request(http.MethodPost, "/exchange", origin, exchangeBody, nil)
 	require.Equal(t, http.StatusOK, exchange.Code, exchange.Body.String())
 	cookie := exchange.Result().Cookies()[0]
+	require.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/workbench/session", "", "", cookie).Code)
+	require.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/workbench/session", "", "", cookie, "invalid").Code)
+	require.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/session", "", "", nil, "console-token").Code)
+	workbench := request(http.MethodGet, "/workbench/session?catalog=2", "", "", nil, "console-token")
+	require.Equal(t, http.StatusOK, workbench.Code, workbench.Body.String())
+	require.Contains(t, workbench.Body.String(), `"account":"42"`)
+	require.Contains(t, workbench.Body.String(), "gpt-image-2")
+	require.Empty(t, workbench.Result().Cookies())
+	wrongAccount := request(http.MethodPost, "/workbench/accounts/43/groups/5/model-key", "https://portal.example.test", `{}`, nil, "console-token")
+	require.Contains(t, wrongAccount.Body.String(), "CANVAS_ACCOUNT_CHANGED")
+	modelKey := request(http.MethodPost, "/workbench/accounts/42/groups/5/model-key", "https://portal.example.test", `{"kind":"image","model":"gpt-image-2"}`, nil, "console-token")
+	require.Equal(t, http.StatusOK, modelKey.Code, modelKey.Body.String())
 	require.Equal(t, http.StatusUnauthorized, request(http.MethodGet, "/balance", "", "", nil).Code)
 	account.user.Balance = 12.34
 	balance := request(http.MethodGet, "/balance", "", "", cookie)
@@ -279,6 +300,7 @@ func TestCanvasSessionRejectsWrongAccountOriginAndInsufficientBalance(t *testing
 	require.NotContains(t, session.Body.String(), "Images Two")
 	require.NotContains(t, session.Body.String(), "Seedance")
 	account.user.AllowedGroups = []int64{6, 7}
+	require.Contains(t, request(http.MethodGet, "/workbench/session?catalog=2", "", "", nil, "console-token").Body.String(), `"kind":"text"`)
 	session = request(http.MethodGet, "/session", "", "", cookie)
 	require.Contains(t, session.Body.String(), "Images Two")
 	require.Contains(t, session.Body.String(), "Seedance")

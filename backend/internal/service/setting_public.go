@@ -353,6 +353,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		WeChatOAuthMobileEnabled:            weChatMobileEnabled,
 		BackendModeEnabled:                  settings[SettingKeyBackendModeEnabled] == "true",
 		MCPEnabled:                          s.cfg != nil && s.cfg.MCP.Enabled(),
+		CanvasEnabled:                       canvasErr == nil && canvas.Enabled,
 		CanvasOrigin:                        canvasOrigin,
 		PaymentEnabled:                      settings[SettingPaymentEnabled] == "true",
 		PaymentBalanceDisabled:              settings[SettingBalancePayDisabled] == "true",
@@ -618,6 +619,7 @@ type PublicSettingsInjectionPayload struct {
 	GoogleOAuthEnabled                  bool                     `json:"google_oauth_enabled"`
 	BackendModeEnabled                  bool                     `json:"backend_mode_enabled"`
 	MCPEnabled                          bool                     `json:"mcp_enabled"`
+	CanvasEnabled                       bool                     `json:"canvas_enabled"`
 	CanvasOrigin                        string                   `json:"canvas_origin"`
 	PaymentEnabled                      bool                     `json:"payment_enabled"`
 	PaymentBalanceDisabled              bool                     `json:"payment_balance_disabled"`
@@ -714,6 +716,7 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		GoogleOAuthEnabled:                  settings.GoogleOAuthEnabled,
 		BackendModeEnabled:                  settings.BackendModeEnabled,
 		MCPEnabled:                          settings.MCPEnabled,
+		CanvasEnabled:                       settings.CanvasEnabled,
 		CanvasOrigin:                        settings.CanvasOrigin,
 		PaymentEnabled:                      settings.PaymentEnabled,
 		PaymentBalanceDisabled:              settings.PaymentBalanceDisabled,

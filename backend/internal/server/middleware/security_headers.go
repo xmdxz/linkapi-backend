@@ -119,6 +119,9 @@ func SecurityHeaders(cfg config.CSPConfig, getFrameSrcOrigins func() []string) g
 
 	return func(c *gin.Context) {
 		finalPolicy := policy
+		if strings.HasPrefix(c.Request.URL.Path, "/workbench/") && !directiveHasValue(finalPolicy, "media-src", "blob:") {
+			finalPolicy = addToDirective(finalPolicy, "media-src", "'self' blob:")
+		}
 		if getFrameSrcOrigins != nil {
 			for _, origin := range getFrameSrcOrigins() {
 				if origin != "" {

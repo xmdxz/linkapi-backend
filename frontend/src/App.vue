@@ -141,6 +141,7 @@ onBeforeUnmount(() => {
 
 onMounted(async () => {
   window.addEventListener('admin-compliance-required', onAdminComplianceRequired)
+  const publicSettings = appStore.fetchPublicSettings()
 
   // Check if setup is needed
   try {
@@ -154,7 +155,7 @@ onMounted(async () => {
   }
 
   // Load public settings into appStore (will be cached for other components)
-  await appStore.fetchPublicSettings()
+  await publicSettings
 
   // Re-resolve document title now that site settings are available
   updateDocumentTitle()

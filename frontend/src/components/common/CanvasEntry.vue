@@ -16,25 +16,16 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { CANVAS_WORKBENCH_PATH, showCanvasEntry } from '@/utils/canvas'
 
 defineProps<{ compact?: boolean }>()
 
 const app = useAppStore()
 const auth = useAuthStore()
 const { t } = useI18n()
-const href = computed(() => {
-  const origin = app.cachedPublicSettings?.canvas_origin
-  if (!origin) return undefined
-  try {
-    const url = new URL(origin)
-    if (url.protocol === 'https:' && origin === url.origin) {
-      return auth.isAuthenticated ? `${url.origin}/#signin&portal=${encodeURIComponent(window.location.origin)}` : '/login?redirect=%2Fcanvas'
-    }
-  } catch {
-    return undefined
-  }
-  return undefined
-})
+const href = computed(() => showCanvasEntry(app.cachedPublicSettings)
+  ? auth.isAuthenticated ? CANVAS_WORKBENCH_PATH : '/login?redirect=%2Fcanvas'
+  : undefined)
 </script>
 
 <style scoped>

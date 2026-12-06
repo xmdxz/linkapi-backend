@@ -182,6 +182,10 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 		if !ok {
 			return
 		}
+		if config.Origin == "" {
+			middleware.AbortWithError(c, http.StatusForbidden, "CANVAS_ORIGIN", "Standalone Canvas is not configured")
+			return
+		}
 		user, err := keys.GetCanvasAccount(ctx, subject.UserID)
 		if response.ErrorFrom(c, err) {
 			return
@@ -260,7 +264,7 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 		setCanvasCookie(c, token, int(ttl.Seconds()))
 		response.Success(c, nil)
 	})
-	authenticated := canvas.Group("", func(c *gin.Context) {
+	cookieAuth := func(c *gin.Context) {
 		token, err := c.Cookie(canvasCookieName)
 		if err != nil || !validCanvasToken(token) {
 			canvasSessionError(c, redis.Nil)
@@ -275,8 +279,9 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 			return
 		}
 		c.Next()
-	}, guard, limiter.Global())
-	authenticated.POST("/logout", func(c *gin.Context) {
+	}
+	standalone := canvas.Group("", cookieAuth, guard, limiter.Global())
+	standalone.POST("/logout", func(c *gin.Context) {
 		if !checkOrigin(c, c.GetString("canvas.origin")) {
 			return
 		}
@@ -286,6 +291,28 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 			response.Success(c, nil)
 		}
 	})
+	workbench := canvas.Group("/workbench", gin.HandlerFunc(jwtAuth), guard, limiter.Global(), func(c *gin.Context) {
+		subject, _ := middleware.GetAuthSubjectFromContext(c)
+		user, err := keys.GetCanvasAccount(c.Request.Context(), subject.UserID)
+		if response.ErrorFrom(c, err) {
+			c.Abort()
+			return
+		}
+		c.Set("canvas.account", user)
+		c.Next()
+	})
+	for _, authenticated := range []*gin.RouterGroup{standalone, workbench} {
+		registerCanvasWorkspace(authenticated, h, keys, subscriptions, ops, settings, cfg, available, listModels, readConfig, enabledConfig, checkOrigin, authenticated == workbench)
+	}
+}
+
+func registerCanvasWorkspace(authenticated *gin.RouterGroup, h *handler.Handlers, keys *service.APIKeyService,
+	subscriptions *service.SubscriptionService, ops *service.OpsService, settings *service.SettingService, cfg *config.Config,
+	available func(context.Context, *service.User) ([]canvasChannel, error),
+	listModels func(context.Context, *service.Group, string) ([]service.CanvasModel, error),
+	readConfig, enabledConfig func(*gin.Context) (service.CanvasSettings, bool),
+	checkOrigin func(*gin.Context, string) bool, workbench bool,
+) {
 	authenticated.GET("/balance", func(c *gin.Context) {
 		user := c.MustGet("canvas.account").(*service.User)
 		response.Success(c, gin.H{
@@ -301,7 +328,11 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 			return
 		}
 		channels := []canvasChannel{}
-		if config.Enabled && config.Origin == c.GetString("canvas.origin") {
+		if workbench && !config.Enabled {
+			middleware.AbortWithError(c, http.StatusForbidden, "CANVAS_DISABLED", "Canvas is disabled")
+			return
+		}
+		if config.Enabled && (workbench || config.Origin == c.GetString("canvas.origin")) {
 			var err error
 			channels, err = available(c.Request.Context(), c.MustGet("canvas.account").(*service.User))
 			if response.ErrorFrom(c, err) {
@@ -329,7 +360,7 @@ func registerCanvasRoutes(v1 *gin.RouterGroup, h *handler.Handlers, jwtAuth midd
 	})
 	validateModel := func(c *gin.Context, kind, model string) (int64, bool) {
 		config, ok := enabledConfig(c)
-		if !ok || !checkOrigin(c, config.Origin) || !checkOrigin(c, c.GetString("canvas.origin")) {
+		if !ok || (!workbench && (!checkOrigin(c, config.Origin) || !checkOrigin(c, c.GetString("canvas.origin")))) {
 			return 0, false
 		}
 		groupID, err := strconv.ParseInt(c.Param("group"), 10, 64)

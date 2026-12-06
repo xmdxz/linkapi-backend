@@ -19,7 +19,6 @@ func TestCanvasSettingsPersistAndControlPublicEntry(t *testing.T) {
 	for _, invalid := range []CanvasSettings{
 		{Enabled: true, Origin: "http://canvas.example.test"},
 		{Enabled: true, Origin: "https://canvas.example.test/path"},
-		{Enabled: true},
 	} {
 		_, err := svc.UpdateCanvasSettings(ctx, invalid)
 		require.Error(t, err)
@@ -39,10 +38,18 @@ func TestCanvasSettingsPersistAndControlPublicEntry(t *testing.T) {
 	public, err := svc.GetPublicSettings(ctx)
 	require.NoError(t, err)
 	require.Equal(t, saved.Origin, public.CanvasOrigin)
+	require.True(t, public.CanvasEnabled)
 	saved.Enabled = false
 	_, err = svc.UpdateCanvasSettings(ctx, saved)
 	require.NoError(t, err)
 	public, err = svc.GetPublicSettings(ctx)
 	require.NoError(t, err)
+	require.Empty(t, public.CanvasOrigin)
+	require.False(t, public.CanvasEnabled)
+	_, err = svc.UpdateCanvasSettings(ctx, CanvasSettings{Enabled: true})
+	require.NoError(t, err)
+	public, err = svc.GetPublicSettings(ctx)
+	require.NoError(t, err)
+	require.True(t, public.CanvasEnabled)
 	require.Empty(t, public.CanvasOrigin)
 }

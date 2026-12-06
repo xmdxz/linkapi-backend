@@ -13,7 +13,7 @@
     </div>
     <div class="space-y-4 px-6 py-4">
       <div>
-        <label for="canvas-origin" class="input-label">{{ label('画布域名', 'Canvas origin') }}</label>
+        <label for="canvas-origin" class="input-label">{{ label('独立画布域名（可选）', 'Standalone Canvas origin (optional)') }}</label>
         <input id="canvas-origin" v-model.trim="draft.origin" type="text" inputmode="url" class="input" placeholder="https://canvas.example.com" :disabled="!ready || saving" />
       </div>
       <p v-if="errorMessage" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ errorMessage }}</p>

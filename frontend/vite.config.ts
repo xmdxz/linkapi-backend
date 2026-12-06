@@ -103,7 +103,13 @@ export default defineConfig(({ mode }) => {
     outDir: '../backend/internal/web/dist',
     emptyOutDir: true,
     rollupOptions: {
+      preserveEntrySignatures: 'strict',
+      input: {
+        index: resolve(__dirname, 'index.html'),
+        'workbench-auth': resolve(__dirname, 'src/api/canvasAuth.ts'),
+      },
       output: {
+        entryFileNames: (chunk) => chunk.name === 'workbench-auth' ? 'workbench-auth.js' : 'assets/[name]-[hash].js',
         /**
          * 手动分包配置
          * 分离第三方库并按功能合并应用代码，避免循环依赖

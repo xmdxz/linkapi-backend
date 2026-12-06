@@ -289,6 +289,7 @@ export interface PublicSettings {
   allow_user_view_error_requests?: boolean
   /** True when the deployment configures MCP_PUBLIC_URL; MCP is disabled otherwise. */
   mcp_enabled?: boolean
+  canvas_enabled?: boolean
   canvas_origin?: string
 }
 

@@ -23,6 +23,37 @@ func init() {
 	gin.SetMode(gin.TestMode)
 }
 
+func TestWorkbenchMountServesSPAWithoutTakingOverConsole(t *testing.T) {
+	publicDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(publicDir, "workbench", "assets"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(publicDir, "workbench", "index.html"), []byte("<title>Workbench</title>"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(publicDir, "workbench", "assets", "app-12345678.js"), []byte("export {};"), 0644))
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		if !serveWorkbench(c, publicDir) {
+			c.Next()
+		}
+	})
+	router.GET("/canvas", func(c *gin.Context) { c.String(http.StatusOK, "console") })
+	for _, test := range []struct {
+		path, body, cache string
+		status            int
+	}{
+		{"/canvas", "console", "", http.StatusOK},
+		{"/workbench", "", "", http.StatusPermanentRedirect},
+		{"/workbench/", "Workbench", "no-cache", http.StatusOK},
+		{"/workbench/canvas/project", "Workbench", "no-cache", http.StatusOK},
+		{"/workbench/assets/app-12345678.js", "export", "immutable", http.StatusOK},
+		{"/workbench/assets/missing.js", "", "no-store", http.StatusNotFound},
+	} {
+		writer := httptest.NewRecorder()
+		router.ServeHTTP(writer, httptest.NewRequest(http.MethodGet, test.path, nil))
+		require.Equal(t, test.status, writer.Code, test.path)
+		require.Contains(t, writer.Body.String(), test.body)
+		require.Contains(t, writer.Header().Get("Cache-Control"), test.cache)
+	}
+}
+
 func TestInjectSiteTitle(t *testing.T) {
 	t.Run("replaces_title_with_site_name", func(t *testing.T) {
 		html := []byte(`<html><head><title>Sub2API - AI API Gateway</title></head><body></body></html>`)

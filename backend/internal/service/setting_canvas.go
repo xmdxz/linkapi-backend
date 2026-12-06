@@ -33,9 +33,6 @@ func (settings *CanvasSettings) validate() error {
 		}
 		settings.Origin = "https://" + strings.ToLower(parsed.Host)
 	}
-	if settings.Enabled && settings.Origin == "" {
-		return infraerrors.BadRequest("CANVAS_SETTINGS_REQUIRED", "Enabling Canvas requires an HTTPS origin")
-	}
 	return nil
 }
 

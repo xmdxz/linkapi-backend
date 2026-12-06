@@ -87,6 +87,9 @@ func (s *FrontendServer) InvalidateCache() {
 func (s *FrontendServer) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if serveWorkbench(c, s.overrideDir) {
+			return
+		}
 
 		// Skip API routes
 		if shouldBypassEmbeddedFrontend(path) {
@@ -97,6 +100,10 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 		cleanPath := strings.TrimPrefix(path, "/")
 		if cleanPath == "" {
 			cleanPath = "index.html"
+		}
+
+		if cleanPath == "workbench-auth.js" {
+			applyHTMLNoCacheHeaders(c.Writer.Header())
 		}
 
 		// For index.html or SPA routes, serve with injected settings
@@ -317,6 +324,9 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if serveWorkbench(c, overrideDir) {
+			return
+		}
 
 		if shouldBypassEmbeddedFrontend(path) {
 			c.Next()
@@ -356,6 +366,46 @@ func tryServeOverrideFile(c *gin.Context, overrideDir, cleanPath string) bool {
 	}
 	c.File(filePath)
 	c.Abort()
+	return true
+}
+
+func serveWorkbench(c *gin.Context, publicDir string) bool {
+	const mount = "/workbench/"
+	path := c.Request.URL.Path
+	if path == "/workbench" {
+		c.Redirect(http.StatusPermanentRedirect, mount)
+		c.Abort()
+		return true
+	}
+	if !strings.HasPrefix(path, mount) {
+		return false
+	}
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		c.AbortWithStatus(http.StatusMethodNotAllowed)
+		return true
+	}
+	asset := strings.TrimPrefix(path, mount)
+	if asset != "" && !fs.ValidPath(asset) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return true
+	}
+	if isFingerprintedEmbeddedAssetPath(asset) {
+		applyStaticAssetCacheHeaders(c.Writer.Header(), asset)
+	} else {
+		applyHTMLNoCacheHeaders(c.Writer.Header())
+	}
+	if asset != "" && tryServeOverrideFile(c, publicDir, "workbench/"+asset) {
+		return true
+	}
+	if strings.HasPrefix(asset, "assets/") || filepath.Ext(asset) != "" {
+		c.Header("Cache-Control", "no-store")
+		c.AbortWithStatus(http.StatusNotFound)
+		return true
+	}
+	if !tryServeOverrideFile(c, publicDir, "workbench/index.html") {
+		c.String(http.StatusServiceUnavailable, "Canvas workbench is not installed")
+		c.Abort()
+	}
 	return true
 }
 
