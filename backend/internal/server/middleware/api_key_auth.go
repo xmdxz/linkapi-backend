@@ -229,7 +229,8 @@ func applyGatewayKey(c *gin.Context, apiKey *service.APIKey, apiKeyService *serv
 	// Async image task polling only reads data that already belongs to the
 	// authenticated key and must remain available after the completed
 	// generation consumes the key's remaining balance.
-	skipBilling := c.Request.URL.Path == "/v1/usage" || billingInfoRequest || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) || isSeedanceTaskRead(c)
+	skipBilling := c.Request.URL.Path == "/v1/usage" || billingInfoRequest || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) ||
+		isCanvasImageTaskRead(c) || isSeedanceTaskRead(c)
 
 	// ── 4. SimpleMode → early return ─────────────────────────────
 
@@ -410,6 +411,12 @@ func isAsyncImageTaskRead(method, path string) bool {
 		return false
 	}
 	return strings.HasPrefix(path, "/v1/images/tasks/") || strings.HasPrefix(path, "/images/tasks/")
+}
+
+func isCanvasImageTaskRead(c *gin.Context) bool {
+	return c.GetInt64(CanvasTaskKeyContext) > 0 &&
+		((c.Request.Method == http.MethodGet && strings.HasSuffix(c.FullPath(), "/v1/images/tasks/:task_id")) ||
+			(c.Request.Method == http.MethodPost && strings.HasSuffix(c.FullPath(), "/v1/images/tasks/:task_id/ack")))
 }
 
 // GetAPIKeyFromContext 从上下文中获取API key

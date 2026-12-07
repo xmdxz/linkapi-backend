@@ -4,6 +4,7 @@
 
 - 本仓 `/home/ubuntu/project/sub2api-custom` 的后端在 `backend/`，随二开镜像发布的内嵌前端在 `frontend/`。官方参考仓 `/home/ubuntu/project/sub2api` 仅用于查阅。
 - 独立前端仓在 `/home/ubuntu/project/sub2api-frontend`，开发源码在 `frontend-dev/`，nginx 生产静态目录在 `frontend/dist/`。修改该仓前读它的 `AGENTS.md`，按独立仓的流程验证、提交和发布。
+- 无限画布源码在独立仓 `/home/ubuntu/project/infinite-canvas`，Web 入口在 `apps/web/`，工作台在 `packages/workbench/`，模型调用脚本在 `packages/model-runtime/`。控制台的 `workbench/` 静态目录是构建产物，不直接修改。画布仓 `main` 跟踪自有 `origin/main`（`xmdxz/infinite-canvas`）；官方参考远端为 `upstream`（`basketikun/infinite-canvas`），使用 `git fetch upstream --tags` 获取更新，核对后再合入本地二开分支，不向 `upstream` 推送。修改前读画布仓的 `AGENTS.md`，部署见[无限画布集成说明](docs/CANVAS_INTEGRATION.md)。
 - 后续二开统一将后端、内嵌前端和独立前端纳入影响评估。功能涉及页面、权限或 API 契约时，同步受影响的前端实现。需要联调时，在同一测试后端验证两套前端的入口和兼容性。发版时记录后端镜像和独立前端产物的对应关系、发布顺序及回退方式。
 - 凭据和生产私有配置由服务端运行配置提供，留在 Git、前端产物、命令参数、日志和工具输出之外。生产发布需用户授权。维护 Seedance 时查阅[开发交接](docs/SEEDANCE_HANDOFF.md)。
 

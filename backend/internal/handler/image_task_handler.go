@@ -3,11 +3,15 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +23,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
+
+const canvasImageTaskModelKey = "canvas.image_task_model"
 
 type AsyncImageHandler struct {
 	tasks   *service.ImageTaskService
@@ -49,7 +55,24 @@ func (h *AsyncImageHandler) pollable() bool {
 // Submit accepts the same payload as the synchronous Images endpoint and
 // returns before the upstream image generation begins.
 func (h *AsyncImageHandler) Submit(c *gin.Context) {
-	if !h.enabled() {
+	h.submit(c, 0, "")
+}
+
+func (h *AsyncImageHandler) SubmitCanvas(c *gin.Context, model string) {
+	groupID, _ := strconv.ParseInt(c.Param("group"), 10, 64)
+	if groupID <= 0 || model == "" {
+		imageTaskError(c, service.ErrImageTaskNotFound)
+		return
+	}
+	h.submit(c, groupID, model)
+}
+
+func (h *AsyncImageHandler) submit(c *gin.Context, canvasGroup int64, canvasModel string) {
+	if canvasGroup > 0 && (h == nil || !h.tasks.CanvasEnabled()) {
+		imageTaskError(c, service.ErrImageTaskUnavailable)
+		return
+	}
+	if canvasGroup == 0 && !h.enabled() {
 		imageTaskJSONError(c, http.StatusNotFound, "not_found_error", "async image tasks are not enabled")
 		return
 	}
@@ -93,12 +116,32 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", "streaming image requests cannot be submitted as asynchronous tasks")
 		return
 	}
-	if err := h.validateRequest(c, platform, body); err != nil {
+	if err := h.validateRequest(c, platform, body, canvasModel); err != nil {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
 	if !h.checkSecurityAuditBeforeSubmit(c, apiKey, platform, body) {
 		return
+	}
+	complete := h.tasks.Complete
+	var canvasID, fingerprint string
+	if canvasGroup > 0 {
+		key, err := service.NormalizeIdempotencyKey(c.GetHeader("Idempotency-Key"))
+		if err != nil || key == "" {
+			if err == nil {
+				err = service.ErrIdempotencyKeyRequired
+			}
+			imageTaskError(c, err)
+			return
+		}
+		canvasID = "imgtask_" + service.HashIdempotencyKey(strconv.FormatInt(apiKey.UserID, 10)+":"+c.Request.URL.Path+":"+key)
+		fingerprint, err = canvasImageFingerprint(c, body)
+		if err != nil {
+			imageTaskError(c, err)
+			return
+		}
+		complete = h.tasks.CompleteCanvas
+		c.Set(canvasImageTaskModelKey, canvasModel)
 	}
 
 	taskCtx, recorder, cancel, err := newAsyncImageContext(c, body, h.tasks.ExecutionTimeout())
@@ -108,11 +151,28 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		}
 		return
 	}
-	task, err := h.tasks.Create(c.Request.Context(), service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID})
+	owner := service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID}
+	var task *service.ImageTask
+	created := true
+	if canvasGroup > 0 {
+		if err := pkghttputil.ReserveRequestBodyMemory(taskCtx.Request.Context(), 2*service.CanvasImageResultMaxBytes); err != nil {
+			cancel()
+			middleware2.RejectRequestBodyMemoryOverload(c, err)
+			return
+		}
+		task, created, err = h.tasks.CreateCanvas(c.Request.Context(), owner, canvasGroup, canvasID, fingerprint)
+	} else {
+		task, err = h.tasks.Create(c.Request.Context(), owner)
+	}
 	if err != nil {
 		cancel()
 		imageTaskError(c, err)
 		return
+	}
+	if created {
+		go h.run(task.ID, platform, taskCtx, recorder, cancel, complete)
+	} else {
+		cancel()
 	}
 
 	pollURL := imageTaskPollURL(c.Request.URL.Path, task.ID)
@@ -128,8 +188,6 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		"expires_at": task.ExpiresAt,
 		"poll_url":   pollURL,
 	})
-
-	go h.run(task.ID, platform, taskCtx, recorder, cancel)
 }
 
 func (h *AsyncImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, apiKey *service.APIKey, platform string, body []byte) bool {
@@ -169,11 +227,59 @@ func (h *AsyncImageHandler) checkSecurityAuditBeforeSubmit(c *gin.Context, apiKe
 }
 
 func (h *AsyncImageHandler) Get(c *gin.Context) {
+	h.get(c, 0)
+}
+
+func (h *AsyncImageHandler) BindCanvasTaskKey(c *gin.Context) {
+	if h == nil || !h.tasks.CanvasEnabled() {
+		imageTaskError(c, service.ErrImageTaskNotFound)
+		c.Abort()
+		return
+	}
+	group, _ := strconv.ParseInt(c.Param("group"), 10, 64)
+	id := c.Param("task_id")
+	if group <= 0 || strconv.FormatInt(group, 10) != c.Param("group") || len(id) != len("imgtask_")+sha256.Size*2 || !strings.HasPrefix(id, "imgtask_") {
+		imageTaskError(c, service.ErrImageTaskNotFound)
+		c.Abort()
+		return
+	}
+	subject, _ := middleware2.GetAuthSubjectFromContext(c)
+	keyID, err := h.tasks.CanvasKeyID(c.Request.Context(), subject.UserID, group, id)
+	if err != nil {
+		imageTaskError(c, err)
+		c.Abort()
+		return
+	}
+	c.Set(middleware2.CanvasTaskKeyContext, keyID)
+	c.Next()
+}
+
+func (h *AsyncImageHandler) GetCanvas(c *gin.Context) {
+	group, _ := strconv.ParseInt(c.Param("group"), 10, 64)
+	h.get(c, group)
+}
+
+func (h *AsyncImageHandler) AckCanvas(c *gin.Context) {
+	group, _ := strconv.ParseInt(c.Param("group"), 10, 64)
+	key, ok := middleware2.GetAPIKeyFromContext(c)
+	if !ok || key == nil || group <= 0 {
+		imageTaskError(c, service.ErrImageTaskNotFound)
+		return
+	}
+	if err := h.tasks.AckCanvas(c.Request.Context(), service.ImageTaskOwner{UserID: key.UserID, APIKeyID: key.ID}, group, c.Param("task_id")); err != nil {
+		imageTaskError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Status(http.StatusNoContent)
+}
+
+func (h *AsyncImageHandler) get(c *gin.Context, canvasGroup int64) {
 	// Polling deliberately does not require the feature to be enabled, only that
 	// the task store is reachable. Turning the switch off in the admin UI must not
 	// strand tasks that were already accepted — their results are still in Redis
 	// and their submitters are still polling.
-	if !h.pollable() {
+	if (canvasGroup == 0 && !h.pollable()) || (canvasGroup > 0 && (h == nil || !h.tasks.CanvasEnabled())) {
 		imageTaskJSONError(c, http.StatusNotFound, "not_found_error", "async image tasks are not enabled")
 		return
 	}
@@ -182,7 +288,18 @@ func (h *AsyncImageHandler) Get(c *gin.Context) {
 		imageTaskError(c, service.ErrImageTaskForbidden)
 		return
 	}
-	task, err := h.tasks.Get(c.Request.Context(), service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID}, c.Param("task_id"))
+	owner := service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID}
+	var task *service.ImageTask
+	var err error
+	if canvasGroup > 0 {
+		if err := pkghttputil.ReserveRequestBodyMemory(c.Request.Context(), 2*service.CanvasImageResultMaxBytes); err != nil {
+			middleware2.RejectRequestBodyMemoryOverload(c, err)
+			return
+		}
+		task, err = h.tasks.GetCanvas(c.Request.Context(), owner, canvasGroup, c.Param("task_id"))
+	} else {
+		task, err = h.tasks.Get(c.Request.Context(), owner, c.Param("task_id"))
+	}
 	if err != nil {
 		imageTaskError(c, err)
 		return
@@ -194,7 +311,7 @@ func (h *AsyncImageHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, task)
 }
 
-func (h *AsyncImageHandler) validateRequest(c *gin.Context, platform string, body []byte) error {
+func (h *AsyncImageHandler) validateRequest(c *gin.Context, platform string, body []byte, canvasModel string) error {
 	if h.openAI == nil || h.openAI.gatewayService == nil {
 		return nil
 	}
@@ -212,6 +329,9 @@ func (h *AsyncImageHandler) validateRequest(c *gin.Context, platform string, bod
 	if parsed.Stream {
 		return errors.New("streaming image requests cannot be submitted as asynchronous tasks")
 	}
+	if canvasModel != "" && parsed.Model != canvasModel {
+		return errors.New("the configured canvas image model is required")
+	}
 	return nil
 }
 
@@ -224,22 +344,41 @@ func (h *AsyncImageHandler) executeWithGateway(platform string, c *gin.Context) 
 		h.openAI.GrokImages(c)
 		return
 	}
+	if model := c.GetString(canvasImageTaskModelKey); model != "" {
+		h.openAI.CanvasImages(model)(c)
+		return
+	}
 	h.openAI.Images(c)
 }
 
-func (h *AsyncImageHandler) run(taskID, platform string, taskCtx *gin.Context, recorder *httptest.ResponseRecorder, cancel context.CancelFunc) {
+func (h *AsyncImageHandler) run(taskID, platform string, taskCtx *gin.Context, recorder *httptest.ResponseRecorder, cancel context.CancelFunc, complete func(context.Context, string, int, json.RawMessage) error) {
 	defer cancel()
+	canvas := taskCtx.GetString(canvasImageTaskModelKey) != ""
+	fail := h.tasks.Fail
+	if canvas {
+		fail = h.tasks.FailCanvas
+		leaseCtx, stop := context.WithCancel(taskCtx.Request.Context())
+		defer stop()
+		go h.renewCanvasLease(leaseCtx, taskID)
+	}
+	failTask := func(status int, payload json.RawMessage) {
+		ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err := fail(ctx, taskID, status, payload); err != nil {
+			logger.L().Error("image_task.failure_store_failed", zap.String("task_id", taskID), zap.Error(err))
+		}
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logger.L().Error("image_task.execution_panicked", zap.String("task_id", taskID), zap.Any("panic", recovered))
-			h.failTask(taskID, http.StatusInternalServerError, imageTaskErrorPayload("api_error", "image generation task panicked"))
+			failTask(http.StatusInternalServerError, imageTaskErrorPayload("api_error", "image generation task panicked"))
 		}
 	}()
 
 	h.execute(platform, taskCtx)
 	body := bytes.TrimSpace(recorder.Body.Bytes())
 	if err := taskCtx.Request.Context().Err(); err != nil && len(body) == 0 {
-		h.failTask(taskID, http.StatusGatewayTimeout, imageTaskErrorPayload("timeout_error", "image generation task timed out"))
+		failTask(http.StatusGatewayTimeout, imageTaskErrorPayload("timeout_error", "image generation task timed out"))
 		return
 	}
 	statusCode := recorder.Code
@@ -248,21 +387,89 @@ func (h *AsyncImageHandler) run(taskID, platform string, taskCtx *gin.Context, r
 	}
 	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
 		if len(body) == 0 || !json.Valid(body) {
-			h.failTask(taskID, http.StatusBadGateway, imageTaskErrorPayload("api_error", "upstream returned an invalid image response"))
+			failTask(http.StatusBadGateway, imageTaskErrorPayload("api_error", "upstream returned an invalid image response"))
 			return
 		}
-		if err := h.tasks.Complete(context.Background(), taskID, statusCode, json.RawMessage(body)); err != nil {
+		if canvas {
+			if len(body) > service.CanvasImageResultMaxBytes {
+				failTask(http.StatusBadGateway, imageTaskErrorPayload("api_error", "生成结果超过画布交付大小限制"))
+				return
+			}
+			var result struct {
+				Data  []struct{}      `json:"data"`
+				Error json.RawMessage `json:"error"`
+			}
+			if err := json.Unmarshal(body, &result); err != nil || len(result.Data) == 0 {
+				taskErr := result.Error
+				if len(taskErr) == 0 || bytes.Equal(taskErr, []byte("null")) {
+					taskErr = imageTaskErrorPayload("api_error", "上游没有返回生成的图片")
+				}
+				failTask(http.StatusBadGateway, taskErr)
+				return
+			}
+		}
+		persist := context.Background()
+		if canvas {
+			var stop context.CancelFunc
+			persist, stop = context.WithTimeout(persist, 15*time.Second)
+			defer stop()
+		}
+		if err := complete(persist, taskID, statusCode, json.RawMessage(body)); err != nil {
 			logger.L().Error("image_task.complete_store_failed", zap.String("task_id", taskID), zap.Error(err))
+			if canvas {
+				failTask(http.StatusServiceUnavailable, imageTaskErrorPayload("api_error", "生成结果暂时无法保存，请先检查用量记录。"))
+			}
 		}
 		return
 	}
-	h.failTask(taskID, statusCode, extractImageTaskError(body))
+	failTask(statusCode, extractImageTaskError(body))
 }
 
-func (h *AsyncImageHandler) failTask(taskID string, statusCode int, taskErr json.RawMessage) {
-	if err := h.tasks.Fail(context.Background(), taskID, statusCode, taskErr); err != nil {
-		logger.L().Error("image_task.failure_store_failed", zap.String("task_id", taskID), zap.Error(err))
+func (h *AsyncImageHandler) renewCanvasLease(ctx context.Context, taskID string) {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			renew, stop := context.WithTimeout(ctx, 5*time.Second)
+			err := h.tasks.RenewCanvas(renew, taskID)
+			stop()
+			if errors.Is(err, service.ErrCanvasImageResultExpired) {
+				return
+			}
+		}
 	}
+}
+
+func canvasImageFingerprint(c *gin.Context, body []byte) (string, error) {
+	contentType := c.GetHeader("Content-Type")
+	mediaType, params, _ := mime.ParseMediaType(contentType)
+	if mediaType != "multipart/form-data" {
+		return service.BuildIdempotencyFingerprint(c.Request.Method, c.Request.URL.Path, "canvas", []any{contentType, sha256.Sum256(body)})
+	}
+	type partFingerprint struct {
+		Name, Filename, MediaType string
+		Digest [sha256.Size]byte
+	}
+	parts := make([]partFingerprint, 0)
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", service.ErrIdempotencyInvalidPayload
+		}
+		hash := sha256.New()
+		if _, err := io.Copy(hash, part); err != nil {
+			return "", service.ErrIdempotencyInvalidPayload
+		}
+		parts = append(parts, partFingerprint{part.FormName(), part.FileName(), part.Header.Get("Content-Type"), [sha256.Size]byte(hash.Sum(nil))})
+	}
+	return service.BuildIdempotencyFingerprint(c.Request.Method, c.Request.URL.Path, "canvas", parts)
 }
 
 func newAsyncImageContext(c *gin.Context, body []byte, timeoutDuration time.Duration) (*gin.Context, *httptest.ResponseRecorder, context.CancelFunc, error) {
@@ -305,6 +512,10 @@ func asyncImageRequestStreams(contentType string, body []byte) bool {
 }
 
 func imageTaskPollURL(submitPath, taskID string) string {
+	if strings.HasPrefix(submitPath, "/api/v1/canvas/") {
+		prefix, _, _ := strings.Cut(submitPath, "/images/")
+		return prefix + "/images/tasks/" + taskID
+	}
 	if strings.HasPrefix(submitPath, "/v1/") {
 		return "/v1/images/tasks/" + taskID
 	}

@@ -268,7 +268,7 @@ func (h *OpenAIGatewayHandler) images(c *gin.Context, requiredModel string) {
 		}
 
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
-		if !parsed.Stream && !jsonKeepaliveStarted {
+		if !parsed.Stream && !jsonKeepaliveStarted && c.GetString(canvasImageTaskModelKey) == "" {
 			stopJSONKeepalive = service.StartOpenAIImagesJSONKeepalive(c, h.openAIImagesJSONKeepaliveInterval())
 			jsonKeepaliveStarted = true
 		}

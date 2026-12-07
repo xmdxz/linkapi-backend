@@ -136,8 +136,16 @@ func provideCleanup(
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 	updateService *service.UpdateService,
+	canvasResults service.CanvasImageResultStore,
 ) func() {
+	var stopCanvasResults func()
+	if canvasResults != nil {
+		stopCanvasResults = repository.StartCanvasImageResultCleanup(canvasResults)
+	}
 	return func() {
+		if stopCanvasResults != nil {
+			stopCanvasResults()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 

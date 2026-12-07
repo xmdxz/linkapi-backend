@@ -41,3 +41,22 @@ func TestImageTaskStoreMissing(t *testing.T) {
 	_, err := store.Get(context.Background(), "imgtask_missing")
 	require.ErrorIs(t, err, service.ErrImageTaskNotFound)
 }
+
+func TestImageTaskStoreSaveIfAbsentPreservesOriginalTask(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	store := &imageTaskStore{rdb: rdb}
+	task := &service.ImageTaskRecord{ID: "imgtask_canvas", UserID: 7, APIKeyID: 9, CanvasGroup: 5, Fingerprint: "original"}
+	created, err := store.SaveIfAbsent(t.Context(), task, time.Hour)
+	require.NoError(t, err)
+	require.True(t, created)
+	duplicate := *task
+	duplicate.Fingerprint = "different"
+	created, err = store.SaveIfAbsent(t.Context(), &duplicate, time.Hour)
+	require.NoError(t, err)
+	require.False(t, created)
+	stored, err := store.Get(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, task, stored)
+}

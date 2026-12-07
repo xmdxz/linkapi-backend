@@ -457,6 +457,16 @@ func registerCanvasWorkspace(authenticated *gin.RouterGroup, h *handler.Handlers
 	generateImage := func(c *gin.Context) { h.OpenAIGateway.CanvasImages(c.GetString("canvas.model"))(c) }
 	images.POST("/generations", generateImage)
 	images.POST("/edits", generateImage)
+	submitImage := func(c *gin.Context) { h.AsyncImage.SubmitCanvas(c, c.GetString("canvas.model")) }
+	images.POST("/generations/async", submitImage)
+	images.POST("/edits/async", submitImage)
+	media.GET("/images/tasks/:task_id", h.AsyncImage.BindCanvasTaskKey, billing, h.AsyncImage.GetCanvas)
+	media.POST("/images/tasks/:task_id/ack", func(c *gin.Context) {
+		if !workbench && !checkOrigin(c, c.GetString("canvas.origin")) {
+			return
+		}
+		c.Next()
+	}, h.AsyncImage.BindCanvasTaskKey, billing, h.AsyncImage.AckCanvas)
 	media.POST("/chat/completions", middleware.RejectConflictingRequestFields(), selectTarget("text"), billing, middleware.GroupModelAllowlist(), h.OpenAIGateway.ChatCompletions)
 	media.POST("/videos", middleware.RejectConflictingRequestFields(), selectTarget("video"), billing, middleware.GroupModelAllowlist(), func(c *gin.Context) {
 		h.OpenAIGateway.SeedanceVideoDispatch(c)

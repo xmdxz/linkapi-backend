@@ -28,6 +28,14 @@ func (s *imageTaskStore) Save(ctx context.Context, task *service.ImageTaskRecord
 	return s.rdb.Set(ctx, imageTaskKey(task.ID), data, ttl).Err()
 }
 
+func (s *imageTaskStore) SaveIfAbsent(ctx context.Context, task *service.ImageTaskRecord, ttl time.Duration) (bool, error) {
+	data, err := json.Marshal(task)
+	if err != nil {
+		return false, err
+	}
+	return s.rdb.SetNX(ctx, imageTaskKey(task.ID), data, ttl).Result()
+}
+
 func (s *imageTaskStore) Get(ctx context.Context, id string) (*service.ImageTaskRecord, error) {
 	data, err := s.rdb.Get(ctx, imageTaskKey(id)).Bytes()
 	if err != nil {

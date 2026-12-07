@@ -47,6 +47,26 @@ func mustCreateAPIKeyRepoUser(t *testing.T, ctx context.Context, client *dbent.C
 	return userEntityToService(u)
 }
 
+func TestAPIKeyRepositoryGetByIDLoadsExclusiveGroupAuthorization(t *testing.T) {
+	repo, client := newAPIKeyRepoSQLite(t)
+	ctx := t.Context()
+	user := mustCreateAPIKeyRepoUser(t, ctx, client, "exclusive-canvas@test.com")
+	group, err := client.Group.Create().SetName("exclusive-canvas").SetIsExclusive(true).Save(ctx)
+	require.NoError(t, err)
+	key := &service.APIKey{UserID: user.ID, Key: "sk-exclusive-canvas", Name: "Canvas", GroupID: &group.ID, Status: service.StatusActive}
+	require.NoError(t, repo.Create(ctx, key))
+
+	loaded, err := repo.GetByID(ctx, key.ID)
+	require.NoError(t, err)
+	require.False(t, loaded.User.CanBindGroup(group.ID, loaded.Group.IsExclusive))
+
+	_, err = client.UserAllowedGroup.Create().SetUserID(user.ID).SetGroupID(group.ID).Save(ctx)
+	require.NoError(t, err)
+	loaded, err = repo.GetByID(ctx, key.ID)
+	require.NoError(t, err)
+	require.True(t, loaded.User.CanBindGroup(group.ID, loaded.Group.IsExclusive))
+}
+
 func mustCreateAPIKeyRepoAccount(t *testing.T, ctx context.Context, client *dbent.Client, name string) int64 {
 	t.Helper()
 	a, err := client.Account.Create().
