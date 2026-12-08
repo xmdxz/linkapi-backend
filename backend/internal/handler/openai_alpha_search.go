@@ -136,7 +136,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 	asPricingCtx, _ := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
 	c.Request = c.Request.WithContext(asPricingCtx)
 
-	emulated, err := h.gatewayService.ShouldEmulateAlphaSearch(c.Request.Context(), apiKey.GroupID, requestedModel, body)
+	emulated, err := h.gatewayService.ShouldEmulateAlphaSearch(c.Request.Context(), apiKey.GroupID, requestedModel)
 	if err != nil {
 		status, code, message := service.AlphaSearchEmulationErrorDetails(err)
 		h.errorResponse(c, status, code, message)

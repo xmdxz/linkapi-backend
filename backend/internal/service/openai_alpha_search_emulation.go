@@ -51,8 +51,8 @@ func AlphaSearchEmulationErrorDetails(err error) (int, string, string) {
 	}
 }
 
-func (s *OpenAIGatewayService) ShouldEmulateAlphaSearch(ctx context.Context, groupID *int64, model string, body []byte) (bool, error) {
-	if s.channelService == nil || groupID == nil || gjson.GetBytes(body, "commands.search_query").Type == gjson.Null {
+func (s *OpenAIGatewayService) ShouldEmulateAlphaSearch(ctx context.Context, groupID *int64, model string) (bool, error) {
+	if s.channelService == nil || groupID == nil {
 		return false, nil
 	}
 	lookup, err := s.channelService.lookupGroupChannel(ctx, *groupID)

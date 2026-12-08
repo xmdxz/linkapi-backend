@@ -40,6 +40,55 @@ func (u *alphaSearchUpstream) Do(_ *http.Request, _ string, accountID int64, _ i
 	}, nil
 }
 
+func TestAlphaSearchEmulationRejectsUnsupportedRequestsBeforeAccountSelection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	group := &service.Group{ID: 42, Platform: service.PlatformOpenAI}
+	channel := service.NewChannelService(&openAIWSUsageHandlerChannelRepoStub{
+		channels: []service.Channel{{
+			ID: 1, Status: service.StatusActive, GroupIDs: []int64{group.ID},
+			FeaturesConfig: map[string]any{"codex_alpha_search_groups": map[string]any{"42": true}},
+		}},
+		groupPlatforms: map[int64]string{group.ID: service.PlatformOpenAI},
+	}, nil, nil, nil, nil)
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	billing := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
+	t.Cleanup(billing.Stop)
+	upstream := &alphaSearchUpstream{successAccount: 1}
+	usage := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, 1)}
+	gateway := service.NewOpenAIGatewayService(nil, usage, nil, nil, nil, nil, nil, cfg,
+		nil, nil, service.NewBillingService(cfg, nil), nil, billing, upstream,
+		&service.DeferredService{}, nil, nil, nil, channel, nil, nil, nil)
+	handler := NewOpenAIGatewayHandler(gateway, service.NewConcurrencyService(nil), billing, &service.APIKeyService{}, nil, nil, nil, nil, cfg)
+	const unsupported = "Codex search emulation does not support these commands or settings"
+	for _, test := range []struct {
+		name    string
+		path    string
+		body    string
+		message string
+	}{
+		{"literature search", "/v1/alpha/search", `{"model":"gpt-5.6-sol","commands":{"literature_search_query":[{"q":"papers"}]}}`, unsupported},
+		{"open", "/alpha/search", `{"model":"gpt-5.6-sol","commands":{"open":[{"ref_id":"turn0search0"}]}}`, unsupported},
+		{"find", "/backend-api/codex/alpha/search", `{"model":"gpt-5.6-sol","commands":{"search_query":null,"find":[{"ref_id":"turn0search0","pattern":"example"}]}}`, unsupported},
+		{"missing commands", "/v1/alpha/search", `{"model":"gpt-5.6-sol"}`, "Provide one to five valid search queries"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			requestCtx, _ := gin.CreateTestContext(recorder)
+			requestCtx.Request = httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
+			requestCtx.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: 1, GroupID: &group.ID, Group: group, User: &service.User{ID: 2}})
+			requestCtx.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 2})
+
+			handler.AlphaSearch(requestCtx)
+
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Contains(t, recorder.Body.String(), test.message)
+			require.Equal(t, "/internal/web-search", service.GetActualOpenAIUpstreamEndpoint(requestCtx))
+			require.Empty(t, upstream.calls)
+			require.Empty(t, usage.created)
+		})
+	}
+}
+
 func TestAlphaSearchBadRequestFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {

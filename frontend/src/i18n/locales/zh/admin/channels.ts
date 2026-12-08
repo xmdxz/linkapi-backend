@@ -214,7 +214,7 @@ export default {
         webSearchEmulation: 'Web Search 模拟',
         webSearchEmulationHint: '⚠️ 开启后该渠道下对应平台的账号将自动拦截 web_search 请求，请谨慎操作',
         codexAlphaSearch: 'Codex 独立网页搜索',
-        codexAlphaSearchHint: '所选分组的普通 alpha/search 请求直接使用配置的搜索服务，不占用模型账号，成功后按分组搜索单价计费。',
+        codexAlphaSearchHint: '所选分组支持的 alpha/search 请求直接使用配置的搜索服务。不支持的命令在模型选号前返回 400，成功的搜索按分组搜索单价计费。',
         codexAlphaSearchUnavailable: '尚未启用 Web Search 模拟或配置搜索提供商。启用接管前请先在系统设置中配置。',
         webSearchEmulationGlobalDisabled: '请先在系统设置 → 网关 → Web Search 模拟中启用全局开关',
         codexImageGenerationBridge: 'Codex 图片生成桥接',

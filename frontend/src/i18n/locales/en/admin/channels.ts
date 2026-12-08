@@ -214,7 +214,7 @@ export default {
         webSearchEmulation: 'Web Search Emulation',
         webSearchEmulationHint: '⚠️ When enabled, accounts of the matching platforms in this channel will intercept web_search requests. Use with caution.',
         codexAlphaSearch: 'Codex standalone web search',
-        codexAlphaSearchHint: 'Send ordinary alpha/search requests for the selected groups directly to a search provider, without using a model account. Successful requests use the group search price.',
+        codexAlphaSearchHint: 'Route supported alpha/search requests in the selected groups to a search provider. Unsupported commands return a 400 before model account selection. Successful requests use the group search price.',
         codexAlphaSearchUnavailable: 'Enable Web Search Emulation and configure a provider in System Settings before routing Codex searches here.',
         webSearchEmulationGlobalDisabled: 'Please enable the global switch first in Settings → Gateway → Web Search Emulation',
         codexImageGenerationBridge: 'Codex Image Generation Bridge',

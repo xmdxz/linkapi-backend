@@ -25,18 +25,16 @@ func TestCodexAlphaSearchGroupOptIn(t *testing.T) {
 	for _, test := range []struct {
 		groupID int64
 		model   string
-		body    string
 		want    bool
 		wantErr error
 	}{
-		{10, "allowed", `{"commands":{"search_query":[{"q":"x"}]}}`, true, nil},
-		{20, "allowed", `{"commands":{"search_query":[{"q":"x"}]}}`, false, nil},
-		{30, "allowed", `{"commands":{"search_query":[{"q":"x"}]}}`, true, nil},
-		{10, "denied", `{"commands":{"search_query":[{"q":"x"}]}}`, false, errAlphaSearchModelDenied},
-		{10, "allowed", `{"commands":{"literature_search_query":[{"q":"x"}]}}`, false, nil},
+		{10, "allowed", true, nil},
+		{20, "allowed", false, nil},
+		{30, "allowed", true, nil},
+		{10, "denied", false, errAlphaSearchModelDenied},
 	} {
 		ctx := context.WithValue(context.Background(), ctxkey.ForcePlatform, PlatformOpenAI)
-		enabled, err := svc.ShouldEmulateAlphaSearch(ctx, &test.groupID, test.model, []byte(test.body))
+		enabled, err := svc.ShouldEmulateAlphaSearch(ctx, &test.groupID, test.model)
 		require.Equal(t, test.want, enabled)
 		require.ErrorIs(t, err, test.wantErr)
 	}
