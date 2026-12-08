@@ -300,6 +300,12 @@ func seedanceVideoView(task *service.SeedanceTask) gin.H {
 		code, message := task.PublicFailure("video_generation_failed")
 		view["error"] = gin.H{"code": code, "message": message}
 	}
+	if status == "submission_unknown" || status == "needs_review" || status == "query_blocked" {
+		code, message := task.PublicFailure("video_status_unavailable")
+		if message != "" {
+			view["diagnostic"] = gin.H{"code": code, "message": message}
+		}
+	}
 	return view
 }
 

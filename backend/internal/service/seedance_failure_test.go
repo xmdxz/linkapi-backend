@@ -90,18 +90,89 @@ func TestSeedanceUpstreamFailureOnSuccessfulPoll(t *testing.T) {
 
 func TestSeedanceUpstreamRejectionDecodesErrorBody(t *testing.T) {
 	account := seedanceTestAccount()
-	upstream := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"error":{"code":"reference_access_denied","message":"private URL"}}`)}
-	upstream.response.StatusCode = http.StatusBadRequest
+	upstream := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"error":{"code":"model_not_found","message":"所选模型不可用，请检查 POST /v1/videos。 https://private.example/file?token=secret"}}`)}
+	upstream.response.StatusCode = http.StatusServiceUnavailable
 	svc := &SeedanceService{gateway: &OpenAIGatewayService{httpUpstream: upstream}}
 	response, status, err := svc.jsonRequest(context.Background(), account, account.GetCredential("base_url"), http.MethodPost, nil)
 	require.NoError(t, err)
-	task := &SeedanceTask{}
-	svc.markUpstreamFailure(task, response, "failed", status)
-	entry := task.upstreamFailureLog()
-	require.Equal(t, http.StatusBadRequest, entry.StatusCode)
-	require.Equal(t, "reference_access_denied", *entry.UpstreamErrorDetail)
-	require.NotContains(t, entry.ErrorBody, "private URL")
-	response.Error = json.RawMessage(`{"code":"unknown-secret","message":"private URL"}`)
-	svc.markUpstreamFailure(task, response, "failed", status)
-	require.NotContains(t, task.upstreamFailureLog().ErrorBody, "unknown-secret")
+	task := &SeedanceTask{ID: SeedanceTaskPrefix + "rejected"}
+	svc.applySubmissionResponse(task, response, status, err)
+	require.Equal(t, "failed", task.Status)
+	require.False(t, task.CompletedAt.IsZero())
+	entry := task.upstreamSubmissionErrorLog()
+	require.Equal(t, task.ID, entry.RequestID)
+	require.Equal(t, http.StatusServiceUnavailable, *entry.UpstreamStatusCode)
+	require.Equal(t, "model_not_found", *entry.UpstreamErrorDetail)
+	require.Contains(t, entry.ErrorBody, `"phase":"submit"`)
+	require.Contains(t, entry.ErrorMessage, "所选模型不可用，请检查 POST /v1/videos。")
+	require.NotContains(t, entry.ErrorBody, "private.example")
+	require.NotContains(t, entry.ErrorBody, "secret")
+}
+
+func TestSeedanceSubmissionUncertainRecordsErrorWithoutQuery(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		response seedanceResponse
+		status   int
+		err      error
+		message  string
+	}{
+		{name: "bad gateway", status: 502, response: seedanceResponse{errorCode: "provider_busy", errorMessage: "provider busy"}, message: "provider busy"},
+		{name: "service unavailable", status: 503, message: "视频提交结果待核实，上游未提供可公开的具体原因。"},
+		{name: "gateway timeout", status: 504, message: "视频提交结果待核实，上游未提供可公开的具体原因。"},
+		{name: "connection timeout", err: context.DeadlineExceeded, message: "deadline exceeded"},
+		{name: "malformed response", status: 200, err: ErrSeedanceUnavailable, message: "视频提交结果待核实，上游未提供可公开的具体原因。"},
+		{name: "acceptance needs confirmation", status: 429, response: seedanceResponse{errorCode: "request_already_accepted", errorMessage: "查原任务"}, message: "查原任务"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := &seedanceFailureTestStore{task: SeedanceTask{ID: SeedanceTaskPrefix + "uncertain", ReservedUnits: 100}}
+			recorder := &seedanceFailureTestRecorder{err: errors.New("ops temporarily unavailable")}
+			svc := &SeedanceService{store: store, ops: recorder}
+			store.next = svc.applySubmissionResponse(&store.task, tt.response, tt.status, tt.err)
+			require.Equal(t, "submission_unknown", store.task.Status)
+			require.Empty(t, store.task.UpstreamID)
+			require.EqualValues(t, 100, store.task.ReservedUnits)
+			require.True(t, store.task.CompletedAt.IsZero())
+			// The worker reads this record from Redis, including the saved diagnostic.
+			data, err := json.Marshal(store.task)
+			require.NoError(t, err)
+			store.task = SeedanceTask{}
+			require.NoError(t, json.Unmarshal(data, &store.task))
+			require.False(t, store.next.IsZero())
+			require.NoError(t, svc.poll(ctx, store.task.ID))
+			require.False(t, store.next.IsZero())
+			recorder.err = nil
+			require.NoError(t, svc.poll(ctx, store.task.ID))
+			require.True(t, store.next.IsZero())
+			require.True(t, store.task.SubmissionFailure.Recorded)
+			require.Len(t, recorder.entries, 2)
+			require.Equal(t, tt.message, recorder.entries[1].ErrorMessage)
+			require.Equal(t, OpsErrorSourceUpstreamTaskSubmit, recorder.entries[1].ErrorSource)
+		})
+	}
+}
+
+func TestSeedancePollUsesProviderStatusBeforeTerminalStatus(t *testing.T) {
+	account := seedanceTestAccount()
+	upstream := &grokMediaContentUpstreamStub{responses: []*http.Response{
+		grokMediaContentStatusResponse(`{"id":"original","status":"in_progress","provider_status":"submission_unknown","diagnostic":{"code":"submission_pending"}}`),
+		grokMediaContentStatusResponse(`{"id":"original","status":"failed","provider_status":"submission_unknown","error":{"code":"provider_fault","message":"视频参数不受支持"}}`),
+	}}
+	store := &seedanceFailureTestStore{task: SeedanceTask{
+		Status: "queued", ID: SeedanceTaskPrefix + "original", UpstreamID: "original",
+		AccountID: account.ID, BaseURL: account.GetCredential("base_url"),
+	}}
+	svc := &SeedanceService{store: store, gateway: &OpenAIGatewayService{
+		accountRepo: seedanceFailureTestAccounts{account: account}, httpUpstream: upstream,
+	}}
+	require.NoError(t, svc.poll(context.Background(), store.task.ID))
+	require.Equal(t, "submission_unknown", store.task.Status)
+	require.Equal(t, "original", store.task.UpstreamID)
+	require.False(t, store.next.IsZero())
+	require.NoError(t, svc.poll(context.Background(), store.task.ID))
+	require.Equal(t, "failed", store.task.Status)
+	code, message := store.task.PublicFailure("fallback")
+	require.Equal(t, "provider_fault", code)
+	require.Equal(t, "视频参数不受支持", message)
 }

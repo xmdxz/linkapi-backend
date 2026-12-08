@@ -50,24 +50,30 @@ func (s *SeedanceService) poll(ctx context.Context, id string) error {
 		return err
 	}
 
+	submissionError := s.hasPendingSubmissionError(task)
+	if submissionError && s.ops.RecordError(ctx, task.upstreamSubmissionErrorLog()) == nil {
+		task.SubmissionFailure.Recorded = true
+	}
 	next := time.Now().Add(seedancePollDelay)
 	switch task.Status {
 	case "submitting":
 		if time.Since(task.CreatedAt) < seedanceSubmissionTimeout+time.Minute {
 			return nil
 		}
-		task.Status = "submission_unknown"
-		slog.Warn("Seedance submission requires reconciliation", "task_id", task.ID, "account_id", task.AccountID)
-		return s.store.Update(ctx, task, time.Time{})
+		response := seedanceResponse{errorMessage: "提交响应未保存，需核对上游是否已受理。"}
+		return s.store.Update(ctx, task, s.markSubmissionUncertain(task, response, 0))
 	case "settling":
 		return s.settle(ctx, task)
 	case "failed", "cancelled":
 		return s.recordUpstreamFailure(ctx, task)
 	case "queued", "in_progress", "metering_pending", "needs_review", "query_blocked", "submission_unknown":
 		if task.UpstreamID == "" {
-			return nil
+			return s.store.Update(ctx, task, s.nextSubmissionErrorAttempt(task))
 		}
 	default:
+		if submissionError {
+			return s.store.Update(ctx, task, s.nextSubmissionErrorAttempt(task))
+		}
 		return nil
 	}
 
@@ -83,15 +89,23 @@ func (s *SeedanceService) poll(ctx context.Context, id string) error {
 		((response.ID != "" || response.TaskID != "") && response.ID != task.UpstreamID && response.TaskID != task.UpstreamID) {
 		return s.store.Update(ctx, task, next)
 	}
-	switch response.Status {
+	status := response.taskStatus()
+	switch status {
 	case "queued", "pending":
 		task.Status = "queued"
+		task.Failure = nil
 	case "processing", "in_progress":
 		task.Status = "in_progress"
+		task.Failure = nil
 	case "submission_unknown", "needs_review", "query_blocked":
-		task.Status = response.Status
+		task.Status = status
+		failure := response.upstreamFailure(code)
+		task.Failure = nil
+		if failure.Message != "" || failure.Code != "" {
+			task.Failure = &failure
+		}
 	case "failed", "cancelled":
-		next = s.markUpstreamFailure(task, response, response.Status, code)
+		next = s.markUpstreamFailure(task, response, status, code)
 		return s.store.Update(ctx, task, next)
 	case "completed":
 		if usage := response.finalUsage(task.ReferenceVideos, task.UpstreamModel); usage != nil {
@@ -108,6 +122,7 @@ func (s *SeedanceService) poll(ctx context.Context, id string) error {
 			return s.store.Update(ctx, task, time.Now())
 		}
 		task.Status = "metering_pending"
+		task.Failure = nil
 		task.Progress = 99
 		if time.Since(task.CreatedAt) > seedancePendingMeteringAge {
 			task.Status = "needs_review"
@@ -224,7 +239,7 @@ func (s *SeedanceService) settle(ctx context.Context, task *SeedanceTask) error 
 	}
 	s.keys.InvalidateAuthCacheByUserID(ctx, task.UserID)
 	task.Status, task.Progress = "completed", 100
-	return s.store.Update(ctx, task, time.Time{})
+	return s.store.Update(ctx, task, s.nextSubmissionErrorAttempt(task))
 }
 
 func seedanceMoney(amount decimal.Decimal) float64 {

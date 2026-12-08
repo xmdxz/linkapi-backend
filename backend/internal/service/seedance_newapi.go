@@ -101,6 +101,8 @@ type SeedanceTask struct {
 	CompletedAt      time.Time
 	Failure          *seedanceFailure `json:",omitempty"`
 	Revision         uint64
+
+	SubmissionFailure *seedanceSubmissionFailure `json:",omitempty"`
 }
 
 func (t *SeedanceTask) RequestedModel() string {
@@ -211,7 +213,7 @@ func (s *SeedanceService) Reconcile(ctx context.Context, id, upstreamID string, 
 	if rejected {
 		task.Status = "failed"
 		task.CompletedAt = time.Now().UTC()
-		return task, s.store.Update(ctx, task, time.Time{})
+		return task, s.store.Update(ctx, task, s.nextSubmissionErrorAttempt(task))
 	}
 	if !seedanceProviderID.MatchString(upstreamID) {
 		return nil, ErrSeedanceNotFound
@@ -319,33 +321,7 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 	cancel()
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancelSave()
-	next := time.Now().Add(seedancePollDelay)
-	switch {
-	case err == nil && status >= 200 && status < 300:
-		task.UpstreamID = response.ID
-		if task.UpstreamID == "" {
-			task.UpstreamID = response.TaskID
-		}
-		if response.Status == "failed" || response.Status == "cancelled" {
-			if !seedanceProviderID.MatchString(task.UpstreamID) {
-				task.UpstreamID = ""
-			}
-			next = s.markUpstreamFailure(task, response, response.Status, status)
-			break
-		}
-		if seedanceProviderID.MatchString(task.UpstreamID) {
-			task.Status = "queued"
-			break
-		}
-		task.UpstreamID = ""
-		fallthrough
-	default:
-		task.Status = "submission_unknown"
-		next = time.Time{}
-		slog.Warn("Seedance submission requires reconciliation", "task_id", task.ID, "account_id", task.AccountID)
-	case status == 400 || status == 401 || status == 403 || status == 404 || status == 413 || status == 415 || status == 422 || status == 429:
-		next = s.markUpstreamFailure(task, response, "failed", status)
-	}
+	next := s.applySubmissionResponse(task, response, status, err)
 	var saveErr error
 	for range 3 {
 		saveErr = s.store.Update(saveCtx, task, next)
@@ -355,10 +331,9 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 	}
 	if saveErr != nil {
 		if errors.Is(saveErr, ErrSeedanceConflict) && task.UpstreamID != "" {
-			task.UpstreamID, task.Status = "", "submission_unknown"
-			task.Failure, task.CompletedAt = nil, time.Time{}
-			slog.Warn("Seedance submission requires reconciliation", "task_id", task.ID, "account_id", task.AccountID)
-			if err := s.store.Update(saveCtx, task, time.Time{}); err == nil {
+			task.UpstreamID = ""
+			next := s.markSubmissionUncertain(task, response, status)
+			if err := s.store.Update(saveCtx, task, next); err == nil {
 				return task, nil
 			}
 		}
@@ -368,6 +343,37 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		return s.Get(saveCtx, id, key)
 	}
 	return task, nil
+}
+
+func (s *SeedanceService) applySubmissionResponse(task *SeedanceTask, response seedanceResponse, status int, err error) time.Time {
+	if err == nil && status >= 200 && status < 300 {
+		for _, id := range []string{response.ID, response.TaskID} {
+			if seedanceProviderID.MatchString(id) {
+				task.UpstreamID = id
+				break
+			}
+		}
+		taskStatus := response.taskStatus()
+		switch taskStatus {
+		case "failed", "cancelled":
+			return s.markSubmissionFailure(task, response, taskStatus, status, time.Time{})
+		case "submission_unknown", "needs_review", "query_blocked":
+			if task.UpstreamID != "" {
+				return s.markSubmissionFailure(task, response, taskStatus, status, time.Now().Add(seedancePollDelay))
+			}
+		}
+		if task.UpstreamID != "" {
+			task.Status = "queued"
+			return time.Now().Add(seedancePollDelay)
+		}
+	}
+	if response.submissionRejected(status) {
+		return s.markSubmissionFailure(task, response, "failed", status, time.Time{})
+	}
+	if status == 0 && err != nil {
+		response.errorMessage = sanitizeStreamError(err)
+	}
+	return s.markSubmissionUncertain(task, response, status)
 }
 
 func (s *SeedanceService) channelPrice(ctx context.Context, groupID int64, requested, mapped, upstream, resolution string) (decimal.Decimal, error) {
@@ -535,10 +541,23 @@ func (s *SeedanceService) jsonRequest(ctx context.Context, account *Account, tar
 	defer res.Body.Close()
 	const maxResponse = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
-	if err != nil || len(raw) > maxResponse || json.Unmarshal(raw, &result) != nil {
-		if res.StatusCode < 200 || res.StatusCode >= 300 {
-			return seedanceResponse{}, res.StatusCode, nil
+	if err == nil && len(raw) <= maxResponse {
+		decodeErr := json.Unmarshal(raw, &result)
+		if decodeErr != nil {
+			result = seedanceResponse{}
 		}
+		if decodeErr == nil || json.Valid(raw) {
+			result.errorCode = openAIPassthroughClientErrorCode(account, raw)
+			message := sanitizeOpenAIPassthroughClientErrorText(account, extractUpstreamErrorMessage(raw))
+			if !strings.HasPrefix(message, "{") && !strings.HasPrefix(message, "[") {
+				result.errorMessage = truncateString(redactContentModerationSecrets(message), 2048)
+			}
+		}
+		if decodeErr == nil {
+			return result, res.StatusCode, nil
+		}
+	}
+	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return result, res.StatusCode, ErrSeedanceUnavailable
 	}
 	return result, res.StatusCode, nil

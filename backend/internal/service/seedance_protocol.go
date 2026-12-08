@@ -377,15 +377,31 @@ type SeedanceUsage struct {
 }
 
 type seedanceResponse struct {
-	ID         string          `json:"id"`
-	TaskID     string          `json:"task_id"`
-	Status     string          `json:"status"`
-	Size       string          `json:"size"`
-	Seconds    json.RawMessage `json:"seconds"`
-	Usage      json.RawMessage `json:"usage"`
-	Progress   json.RawMessage `json:"progress"`
-	Error      json.RawMessage `json:"error"`
-	Diagnostic json.RawMessage `json:"diagnostic"`
+	ID             string          `json:"id"`
+	TaskID         string          `json:"task_id"`
+	Status         string          `json:"status"`
+	Size           string          `json:"size"`
+	Seconds        json.RawMessage `json:"seconds"`
+	Usage          json.RawMessage `json:"usage"`
+	Progress       json.RawMessage `json:"progress"`
+	Error          json.RawMessage `json:"error"`
+	Diagnostic     json.RawMessage `json:"diagnostic"`
+	ProviderStatus string          `json:"provider_status"`
+	errorCode      string
+	errorMessage   string
+}
+
+func (r seedanceResponse) taskStatus() string {
+	switch r.Status {
+	case "completed", "failed", "cancelled":
+		return r.Status
+	}
+	switch r.ProviderStatus {
+	case "submission_unknown", "needs_review", "query_blocked":
+		return r.ProviderStatus
+	default:
+		return r.Status
+	}
 }
 
 func (r seedanceResponse) finalUsage(referenceCount int, model string) *SeedanceUsage {

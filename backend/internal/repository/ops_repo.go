@@ -74,8 +74,14 @@ func (r *opsRepository) InsertErrorLog(ctx context.Context, input *service.OpsIn
 	}
 
 	query := insertOpsErrorLogSQL
-	if input.ErrorSource == service.OpsErrorSourceUpstreamTask {
+	deduplicate := true
+	switch input.ErrorSource {
+	case service.OpsErrorSourceUpstreamTask:
 		query += " ON CONFLICT (request_id) WHERE error_source = 'upstream_task' DO NOTHING"
+	case service.OpsErrorSourceUpstreamTaskSubmit:
+		query += " ON CONFLICT (request_id) WHERE error_source = 'upstream_task_submit' DO NOTHING"
+	default:
+		deduplicate = false
 	}
 	var id int64
 	err := r.db.QueryRowContext(
@@ -84,7 +90,7 @@ func (r *opsRepository) InsertErrorLog(ctx context.Context, input *service.OpsIn
 		opsInsertErrorLogArgs(input)...,
 	).Scan(&id)
 	if err != nil {
-		if input.ErrorSource == service.OpsErrorSourceUpstreamTask && errors.Is(err, sql.ErrNoRows) {
+		if deduplicate && errors.Is(err, sql.ErrNoRows) {
 			return 0, nil
 		}
 		return 0, err
