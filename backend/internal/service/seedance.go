@@ -38,6 +38,9 @@ func ParseSeedanceRequest(body []byte) (GrokMediaRequestInfo, error) {
 	if model.Type != gjson.String || strings.TrimSpace(model.String()) == "" {
 		return info, fmt.Errorf("model is required")
 	}
+	if IsHappyWanModel(model.String()) {
+		return info, fmt.Errorf("HappyWan requires POST /v1/videos")
+	}
 	content := gjson.GetBytes(body, "content")
 	if !content.IsArray() || len(content.Array()) == 0 {
 		return info, fmt.Errorf("content must be a non-empty array")
@@ -96,6 +99,9 @@ func (s *OpenAIGatewayService) ForwardSeedance(ctx context.Context, c *gin.Conte
 		}
 		model = info.Model
 		upstreamModel = account.GetMappedModel(model)
+		if IsHappyWanModel(upstreamModel) {
+			return nil, fmt.Errorf("%w: HappyWan requires POST /v1/videos", ErrSeedanceInvalidRequest)
+		}
 		body, err = sjson.SetBytes(body, "model", upstreamModel)
 		if err != nil {
 			return nil, err

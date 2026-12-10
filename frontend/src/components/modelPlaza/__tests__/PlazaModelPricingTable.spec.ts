@@ -16,7 +16,8 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key
+      t: (key: string, values?: Record<string, string>) =>
+        key === 'modelPlaza.table.videoBasePlusReference' ? `${values?.base}/video + ${values?.reference}/reference second` : key
     })
   }
 })
@@ -150,6 +151,23 @@ describe('PlazaModelPricingTable', () => {
     expect(wrapper.text()).toContain('modelPlaza.table.perSecond')
     expect(wrapper.text()).toContain('modelPlaza.table.perUnitSecond')
     expect(wrapper.text()).not.toContain('modelPlaza.table.perUnitRequest')
+    wrapper.unmount()
+  })
+
+  it('shows HappyWan base price per video and applies the video multiplier to both charges', () => {
+    const model = tokenModel({ name: 'happywan', official_pricing: null })
+    model.pricing!.billing_mode = 'video'
+    model.pricing!.intervals = [{
+      min_tokens: 0, max_tokens: null, tier_label: '720p',
+      input_price: null, output_price: null, cache_write_price: null,
+      cache_read_price: null, per_request_price: 6, reference_video_per_second_price: 0.4
+    }]
+    const wrapper = mountTable([model], 0.15, 0.05, {
+      videoRateIndependent: true, videoRateMultiplier: 0.5
+    })
+    expect(wrapper.text()).toContain('modelPlaza.table.perVideo')
+    expect(wrapper.text()).toContain('$3.00/video + $0.20/reference second')
+    expect(wrapper.text()).not.toContain('modelPlaza.table.perUnitSecond')
     wrapper.unmount()
   })
 

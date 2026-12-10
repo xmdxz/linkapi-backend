@@ -402,6 +402,9 @@ export default {
     videoCostReferenceSeconds: '参考视频时长',
     videoCostGeneratedSeconds: '生成视频时长',
     videoCostSeconds: '{seconds} 秒',
+    videoCostBase: '基础条费',
+    videoCostReferenceRate: '参考视频秒价',
+    videoCostBasePrice: '${price} / 条',
     videoCostUnitPrice: '${price} / 秒',
     videoDurationHint: '从任务提交到本站取得最终生成结果的耗时，包含排队和轮询等待，不是成片时长。视频任务没有首字延迟或 Token 输出速率。',
     requestedReasoningEffort: '请求推理强度',
@@ -666,6 +669,7 @@ export default {
       billingModeImage: '按图片',
       billingModeVideo: '按视频',
       videoPrice: '视频单价',
+      videoBasePlusReference: '每条 {base} + 参考视频 {reference}/秒',
       unitPerSecond: '/ 秒',
       inputPrice: '输入',
       outputPrice: '输出',
@@ -740,7 +744,10 @@ export default {
       perUnitSecond: '/ 秒',
       perRequest: '按次计费',
       perImage: '按图片计费',
-      perSecond: '视频（按秒）'
+      perSecond: '视频（按秒）',
+      perVideo: '视频（按条）',
+      perUnitVideo: '/ 条',
+      videoBasePlusReference: '每条 {base} + 参考视频 {reference}/秒'
     },
     nav: {
       login: '登录',

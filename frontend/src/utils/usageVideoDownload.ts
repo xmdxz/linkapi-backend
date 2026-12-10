@@ -6,7 +6,7 @@ export function openUsageVideoDownload(path: string): void {
   }
   const link = document.createElement('a')
   link.href = buildGatewayUrl(path)
-  link.download = 'seedance.mp4'
+  link.download = 'video.mp4'
   link.referrerPolicy = 'no-referrer'
   document.body.appendChild(link)
   link.click()

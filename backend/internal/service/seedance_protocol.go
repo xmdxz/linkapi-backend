@@ -16,11 +16,13 @@ import (
 )
 
 const (
-	SeedanceModel      = "seedance-2.5"
-	SeedanceBodyLimit  = 64 << 20
-	SeedanceTaskPrefix = "video_seedance_"
-	seedanceStandard   = "seedance-2.0"
-	seedanceFast       = "seedance-2.0-fast"
+	SeedanceModel         = "seedance-2.5"
+	HappyWanModel         = "happywan-seconds"
+	HappyWanPerVideoModel = "happywan"
+	SeedanceBodyLimit     = 64 << 20
+	SeedanceTaskPrefix    = "video_seedance_"
+	seedanceStandard      = "seedance-2.0"
+	seedanceFast          = "seedance-2.0-fast"
 )
 
 func seedanceModelFamily(model string) string {
@@ -29,16 +31,39 @@ func seedanceModelFamily(model string) string {
 		return seedanceStandard
 	case seedanceFast, seedanceFast + "-seconds":
 		return seedanceFast
+	case HappyWanModel, HappyWanPerVideoModel:
+		return HappyWanModel
 	default:
 		return SeedanceModel
 	}
 }
 
-func seedanceMaxSeconds(model string) int {
-	if seedanceModelFamily(model) != SeedanceModel {
-		return 15
+// IsHappyWanModel also recognizes the upstream bare name so it cannot be
+// accidentally forwarded by another video protocol or a permissive mapping.
+func IsHappyWanModel(model string) bool {
+	return seedanceModelFamily(strings.ToLower(strings.TrimSpace(model))) == HappyWanModel
+}
+
+// IsDirectHappyWanModel accepts only the two exact, non-interchangeable model IDs.
+func IsDirectHappyWanModel(model string) bool {
+	return model == HappyWanModel || model == HappyWanPerVideoModel
+}
+
+type seedanceLimits struct {
+	seconds, images, videos, audios, references int
+	referenceSeconds                            decimal.Decimal
+	allow1080p, allowAudioOnly                  bool
+}
+
+func seedanceLimitsForModel(model string) seedanceLimits {
+	switch seedanceModelFamily(model) {
+	case HappyWanModel:
+		return seedanceLimits{45, 50, 10, 10, 70, decimal.New(452, -1), true, false}
+	case seedanceStandard, seedanceFast:
+		return seedanceLimits{15, 9, 3, 3, 12, decimal.New(302, -1), false, false}
+	default:
+		return seedanceLimits{30, 30, 10, 10, 50, decimal.New(302, -1), true, true}
 	}
-	return 30
 }
 
 var seedanceRatios = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"}
@@ -56,6 +81,7 @@ type SeedanceRequest struct {
 	ReferenceVideos          int
 	referenceImages          int
 	referenceAudios          int
+	arkBridge                bool
 	ReferenceSecondsEstimate decimal.Decimal
 	ClientRequestID          string
 	Model                    string
@@ -64,22 +90,28 @@ type SeedanceRequest struct {
 }
 
 func (r *SeedanceRequest) validateUpstreamModel(model string) error {
-	maximum := seedanceMaxSeconds(model)
-	if r.Seconds > maximum {
-		return fmt.Errorf("seconds must be an integer from 4 to %d for this Seedance model", maximum)
+	if IsHappyWanModel(model) || IsHappyWanModel(r.Model) {
+		if r.arkBridge || !IsDirectHappyWanModel(r.Model) || model != r.Model {
+			return errors.New("use happywan or happywan-seconds directly with POST /v1/videos")
+		}
 	}
-	if maximum == 30 {
-		return nil
+	limits := seedanceLimitsForModel(model)
+	if r.Seconds > limits.seconds {
+		return fmt.Errorf("seconds must be an integer from 4 to %d for this model", limits.seconds)
 	}
-	if r.Resolution != "480p" && r.Resolution != "720p" {
+	if !limits.allow1080p && r.Resolution != "480p" && r.Resolution != "720p" {
 		return errors.New("Seedance 2.0 models support only 480p and 720p")
 	}
-	if r.referenceImages > 9 || r.ReferenceVideos > 3 || r.referenceAudios > 3 ||
-		r.referenceImages+r.ReferenceVideos+r.referenceAudios > 12 {
-		return errors.New("Seedance 2.0 models support at most 9 images, 3 videos, 3 audio files and 12 references in total")
+	if r.referenceImages > limits.images || r.ReferenceVideos > limits.videos || r.referenceAudios > limits.audios ||
+		r.referenceImages+r.ReferenceVideos+r.referenceAudios > limits.references {
+		return fmt.Errorf("this model supports at most %d images, %d videos, %d audio files and %d references in total",
+			limits.images, limits.videos, limits.audios, limits.references)
 	}
-	if r.referenceAudios > 0 && r.referenceImages == 0 && r.ReferenceVideos == 0 {
-		return errors.New("Seedance 2.0 models require an image or video with reference audio")
+	if !limits.allowAudioOnly && r.referenceAudios > 0 && r.referenceImages == 0 && r.ReferenceVideos == 0 {
+		return errors.New("this model requires an image or video with reference audio")
+	}
+	if r.ReferenceSecondsEstimate.GreaterThan(limits.referenceSeconds) {
+		return fmt.Errorf("reference_video_seconds must not exceed %s for this model", limits.referenceSeconds)
 	}
 	return nil
 }
@@ -94,6 +126,12 @@ func ParseSeedanceArkBridgeRequest(body []byte, idempotencyKey string) (*Seedanc
 		return nil, nil, err
 	}
 	request, err := parseSeedanceVideoRequest("application/json", translated)
+	if err == nil {
+		if IsHappyWanModel(request.Model) {
+			return nil, nil, errors.New("HappyWan requires POST /v1/videos")
+		}
+		request.arkBridge = true
+	}
 	return request, translated, err
 }
 
@@ -119,12 +157,18 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 	if strings.TrimSpace(model) == "" {
 		return nil, errors.New("model is required")
 	}
+	// Preserve the existing parser envelope for Seedance aliases; the selected
+	// upstream model gets the final validation before any task is reserved.
+	limits := seedanceLimitsForModel(SeedanceModel)
+	if IsDirectHappyWanModel(model) {
+		limits = seedanceLimitsForModel(model)
+	}
 	var seconds int
 	for _, key := range []string{"seconds", "duration"} {
 		if value, ok := input[key]; ok {
-			parsed, valid := seedanceSeconds(value, true)
+			parsed, valid := seedanceSeconds(value, true, limits.seconds)
 			if !valid || (seconds != 0 && seconds != parsed) {
-				return nil, errors.New("seconds and duration must agree and be integers from 4 to 30")
+				return nil, fmt.Errorf("seconds and duration must agree and be integers from 4 to %d", limits.seconds)
 			}
 			seconds = parsed
 		}
@@ -161,8 +205,8 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 		field, kind string
 		max         int
 	}{
-		{"reference_images", "image", 30}, {"reference_videos", "video", 10}, {"reference_audios", "audio", 10},
-		{"reference_image_urls", "image", 30},
+		{"reference_images", "image", limits.images}, {"reference_videos", "video", limits.videos}, {"reference_audios", "audio", limits.audios},
+		{"reference_image_urls", "image", limits.images},
 	} {
 		raw, exists := input[list.field]
 		if !exists {
@@ -246,8 +290,8 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 	if raw, exists := input["reference_video_seconds"]; exists {
 		var valid bool
 		estimate, valid = seedanceNumber(raw)
-		if !valid || estimate.GreaterThan(decimal.New(302, -1)) || (counts["video"] == 0 && !estimate.IsZero()) {
-			return nil, errors.New("reference_video_seconds must be a number from 0 to 30.2 and requires a reference video when nonzero")
+		if !valid || estimate.GreaterThan(limits.referenceSeconds) || (counts["video"] == 0 && !estimate.IsZero()) {
+			return nil, fmt.Errorf("reference_video_seconds must be a number from 0 to %s and requires a reference video when nonzero", limits.referenceSeconds)
 		}
 	}
 	return &SeedanceRequest{fields: output, Seconds: seconds, Size: size, Resolution: resolution, ReferenceVideos: counts["video"],
@@ -358,12 +402,12 @@ func seedanceNumber(raw json.RawMessage) (decimal.Decimal, bool) {
 	return value, err == nil
 }
 
-func seedanceSeconds(raw json.RawMessage, allowString bool) (int, bool) {
+func seedanceSeconds(raw json.RawMessage, allowString bool, maximum int) (int, bool) {
 	if value, ok := seedanceString(raw); allowString && ok && seedanceDigits.MatchString(value) {
 		raw = []byte(strings.TrimLeft(value, "0"))
 	}
 	value, ok := seedanceNumber(raw)
-	if !ok || !value.IsInteger() || value.LessThan(decimal.NewFromInt(4)) || value.GreaterThan(decimal.NewFromInt(30)) {
+	if !ok || !value.IsInteger() || value.LessThan(decimal.NewFromInt(4)) || value.GreaterThan(decimal.NewFromInt(int64(maximum))) {
 		return 0, false
 	}
 	return int(value.IntPart()), true
@@ -405,9 +449,9 @@ func (r seedanceResponse) taskStatus() string {
 }
 
 func (r seedanceResponse) finalUsage(referenceCount int, model string) *SeedanceUsage {
-	maximum := seedanceMaxSeconds(model)
+	limits := seedanceLimitsForModel(model)
 	if r.Usage == nil && referenceCount == 0 {
-		if seconds, ok := seedanceSeconds(r.Seconds, true); ok && seconds <= maximum {
+		if seconds, ok := seedanceSeconds(r.Seconds, true, limits.seconds); ok {
 			return &SeedanceUsage{1, "final", seconds, "0"}
 		}
 	}
@@ -420,11 +464,11 @@ func (r seedanceResponse) finalUsage(referenceCount int, model string) *Seedance
 	if json.Unmarshal(r.Usage, &usage) != nil || usage.Version != 1 || usage.State != "final" {
 		return nil
 	}
-	seconds, validSeconds := seedanceSeconds(usage.Seconds, false)
+	seconds, validSeconds := seedanceSeconds(usage.Seconds, false, limits.seconds)
 	reference, validReference := seedanceNumber(usage.Reference)
 	minimum := decimal.New(int64(referenceCount)*18, -1)
-	if !validSeconds || seconds > maximum || !validReference || reference.LessThan(minimum) ||
-		reference.GreaterThan(decimal.New(302, -1)) || (referenceCount == 0 && !reference.IsZero()) {
+	if !validSeconds || !validReference || reference.LessThan(minimum) ||
+		reference.GreaterThan(limits.referenceSeconds) || (referenceCount == 0 && !reference.IsZero()) {
 		return nil
 	}
 	return &SeedanceUsage{1, "final", seconds, json.Number(reference.String())}

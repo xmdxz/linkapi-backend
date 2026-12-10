@@ -397,6 +397,9 @@ export default {
     videoCostReferenceSeconds: 'Reference video time',
     videoCostGeneratedSeconds: 'Generated video time',
     videoCostSeconds: '{seconds} s',
+    videoCostBase: 'Base video price',
+    videoCostReferenceRate: 'Reference video rate',
+    videoCostBasePrice: '${price} / video',
     videoCostUnitPrice: '${price} / s',
     videoDurationHint: 'Time from submission until the gateway obtains the final result, including queueing and polling. This is not the clip length. Video tasks have no first-token latency or token throughput.',
     requestedReasoningEffort: 'Requested reasoning effort',
@@ -661,6 +664,7 @@ export default {
       billingModeImage: 'Per Image',
       billingModeVideo: 'Per Video',
       videoPrice: 'Video Price',
+      videoBasePlusReference: '{base}/video + {reference}/reference second',
       unitPerSecond: '/ second',
       inputPrice: 'Input',
       outputPrice: 'Output',
@@ -736,7 +740,10 @@ export default {
       perUnitSecond: '/ second',
       perRequest: 'Per request',
       perImage: 'Per image',
-      perSecond: 'Video (per second)'
+      perSecond: 'Video (per second)',
+      perVideo: 'Video (per clip)',
+      perUnitVideo: '/ video',
+      videoBasePlusReference: '{base}/video + {reference}/reference second'
     },
     nav: {
       login: 'Sign In',

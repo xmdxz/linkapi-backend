@@ -847,6 +847,11 @@ func checkPricesNotNegative(p ChannelModelPricing) error {
 
 func checkIntervalsHavePrices(p ChannelModelPricing) error {
 	for _, iv := range p.Intervals {
+		if price := iv.ReferenceVideoPerSecondPrice; price != nil &&
+			(p.BillingMode != BillingModeVideo || (len(p.Models) != 1 || p.Models[0] != HappyWanPerVideoModel) ||
+				!positiveSeedancePrice(iv.PerRequestPrice) || !positiveSeedancePrice(price)) {
+			return infraerrors.BadRequest("INVALID_REFERENCE_VIDEO_PRICE", "reference video seconds pricing requires a positive base and reference price for happywan")
+		}
 		if iv.InputPrice == nil && iv.OutputPrice == nil &&
 			iv.CacheWritePrice == nil && iv.CacheWrite1hPrice == nil && iv.CacheWrite12hPrice == nil && iv.CacheReadPrice == nil &&
 			iv.PerRequestPrice == nil && iv.InputMultiplier == nil &&

@@ -58,7 +58,7 @@
 通过后台配置即可启用 NewAPI Seedance；不需要填写账号／分组 ID 到环境变量，也不需要重启。
 
 1. 在「分组管理」新建或编辑 OpenAI 分组，开启「允许图片生成」媒体权限。测试可用普通计费分组、倍率 `1`；如启用模型白名单，放行客户端请求的模型名。
-2. 在「账号管理」新建 **OpenAI → API Key** 上游账号，填写对应环境的 NewAPI Base URL 和供应商 Key。在端点能力中选择 **Seedance (NewAPI)** 并绑定该分组。专用视频账号只需勾选这项。原生火山账号选 **Seedance (Ark)**。使用上游原名时不必添加模型映射。
+2. 在「账号管理」新建 **OpenAI → API Key** 上游账号，填写对应环境的 NewAPI Base URL 和供应商 Key。在端点能力中选择 **Video (NewAPI)**（旧前端为 **Seedance (NewAPI)**）并绑定该分组。专用视频账号只需勾选这项。原生火山账号选 **Seedance (Ark)**。使用上游原名时不必添加模型映射。
 3. 在「渠道管理」绑定该分组，按渠道的计费模型来源添加 OpenAI 模型价卡（例如 `seedance-2.5`），计费模式选「视频（按秒）」，填 `480p`、`720p`、`1080p` 的本站售价（USD/秒）。输出和参考视频使用同一档每秒价，不需要单独配置参考视频价。
 4. 在「API 密钥」为同一分组创建本站 Key，测试用户需有可用余额或订阅额度。保存后即可调用，不需要再提供 ID。
 5. 对外提供该环境的 API 域名、已启用 Seedance 的分组和实际模型名。用[用户 API 文档](seedance-user-api.md)分别验证 `/api/v3` 和 `/v1/videos` 的调用。
@@ -74,3 +74,47 @@ SUB2API_SEEDANCE_TEST_POSTGRES='<隔离 PostgreSQL DSN>' \
 SUB2API_SEEDANCE_TEST_REDIS='<隔离 Redis host:port>' \
 go test -tags integration ./internal/server/routes -run '^TestSeedanceVideoIsolation$' -count=1
 ```
+
+## HappyWan 独立接入
+
+HappyWan 按独立模型运营，复用 NewAPI 视频适配、任务存储和结算。接入依据是上游 `HappyWan-1.3.4.js`，不入库。两款模型均使用 `/v1/videos`：`happywan-seconds` 按秒，`happywan` 按条并加收参考视频秒费。不支持别名、跨型号映射或 Ark 桥接；调用见 [HappyWan API 文档](happywan-user-api.md)。托管画布复用 Seedance 的 NewAPI 提交、轮询和下载脚本，但独立展示 HappyWan 入口、分组和价卡，视频时长为 4–45 秒。只有可用分组绑定了相应模型的用户才能在画布选择它。按条版还须配置完整售价和成本才会出现在目录。
+
+在目标环境手动配置，不用迁移自动改动既有 Seedance 分组或价卡：
+
+1. 建独立 `HappyWan` OpenAI 分组，开启媒体权限（「允许图片生成」），启用模型白名单，只放行已配置的 `happywan-seconds` / `happywan`。独立测试分组建议倍率 `1`，按需设为专属分组，仅授权测试用户。
+2. 建 OpenAI → API Key 的独立上游账号，端点能力选 **Video (NewAPI)**（旧前端为 **Seedance (NewAPI)**，保存值仍是 `seedance_newapi`），仅绑定 HappyWan 分组。为已配置的模型分别设置 `happywan-seconds → happywan-seconds`、`happywan → happywan` 的同名映射，用于限定账号的出站模型，不设其他映射。上游凭据所属分组也必须开放对应的模型；仅在本站新建分组或模型映射不会改变上游授权。
+3. 建独立渠道，绑定 HappyWan 分组，模型计费来源选「上游模型」。为 `happywan-seconds` 分别设置 480p/720p/1080p 三档「视频（按秒）」售价和匹配该上游账号的账号成本规则。**两者都必须按分辨率显式填价**，不能回退到默认档、Seedance 兜底价或使用售价做账号成本。
+4. 已确认 `0.12` / `0.18` / `0.30` 为上游成本。秒版当前售价按阿里云百炼北京区同名标准版和本站人民币基础充值口径（不含赠金）核价，分组倍率为 `1`。其价格在渠道中以内部额度配置，秒价保留三位小数。
+5. 使用分组专属 Key 验证生成与下载。先跑隔离数据库与模拟上游测试 `TestSeedanceVideoIsolation`（包含 HappyWan 独立分组、原始模型、价格缺失拒绝、超出 Seedance 的时长、延迟计量、预占释放、重复请求和跨 Key 权限）。真实付费验证需另行授权。
+
+| 分辨率 | 账号成本（额度/秒） | 当前售价（额度/秒） | 约为[百炼官价](https://help.aliyun.com/zh/model-studio/model-pricing#happywan-video-pricing) | 6 秒毛利（额度） |
+| --- | ---: | ---: | ---: | ---: |
+| 480p | `0.12` | `0.150` | 5 折 | `0.18` |
+| 720p | `0.18` | `0.240` | 4 折 | `0.36` |
+| 1080p | `0.30` | `0.420` | 3.5 折 | `0.72` |
+
+同档生成秒数和实测参考视频秒数同价。不带参考视频时，6 秒售价分别为 `0.90` / `1.44` / `2.52`；480p / 720p / 1080p 分别从 **20 / 23 / 28 秒**起按条更便宜。带参考视频时，比较 `(成片秒数 + 实测参考秒数) × 秒价` 与 `基础条价 + 实测参考秒数 × 参考秒价`，不能直接使用无参考阈值。当前价仅用于 ai-dev，不通过迁移写入或改动生产。
+
+`https://api.llmgw.xyz/api/pricing` 的 `wan特惠` 分组（倍率 1）确认 `happywan` 按分辨率收基础条费，生成秒数不参与计算；参考视频按上游实测秒数收费：
+
+| 分辨率 | 上游基础条价（USD/条） | 上游参考视频（USD/秒） | 已确认基础售价（USD/条） | 已确认参考视频售价（USD/秒） |
+| --- | ---: | ---: | ---: | ---: |
+| 480p | 2.08 | 0.104 | 2.99 | 0.135 |
+| 720p | 4.29 | 0.156 | 5.39 | 0.260 |
+| 1080p | 8.58 | 0.260 | 11.39 | 0.610 |
+
+`262_happywan_reference_video_pricing.sql` 只给两套渠道阶梯加字段，不写价格。为 `happywan` 在视频模式各档分别填 `per_request_price`（基础条价）和 `reference_video_per_second_price`（参考秒价），在账号成本规则重复配置对应成本。任一缺价不提交。两套价卡已配在 ai-dev 的同一个 HappyWan 渠道，每款独立定价；没有配置到生产。
+
+后端升级后才能启用新价卡。有需要暂停时先停止新任务受理，保留原账号、分组和下载能力直到在途任务结算并完成必要的下载，再撤下价卡／回退。两套前端共用价卡及用量接口。按条模式报价显示需搭配识别 `reference_video_per_second_price` 的前端，避免旧版把基础条费标成秒费。
+
+### ai-dev 验收记录（2026-12-10）
+
+- 测试后端 `0.2.28-happywan-canvas-test`。独立域画布验证控制台登录回跳、HappyWan 分组与模型、确认创建计费 Key、45 秒时长上限。控制台同域 `/workbench/` 也确认能看到 HappyWan，未重复提交。
+- 从独立画布发起一次 480p、6 秒、不带参考素材的真实提交。本站创建任务并发往上游；上游返回 HTTP 503 / `model_not_found`，未给出上游任务 ID。查询同一任务为 `failed`。用原测试凭据只读查询上游 `/v1/models`，可见 `seedance-2.5`，未见 `happywan-seconds`。验收用户无用量行，余额仍为 USD 2.00，预占已释放。本站任务记录核对了 480p 售价和账号成本，但未产生成功账单。该次请求未产生成片。
+- 用已开通两款模型的临时测试凭据，独立画布另发起一次 `happywan-seconds` 480p、6 秒、无参考视频任务，成功生成并下载 3,619,189 字节 MP4。浏览器验证可播放，854×480、约 6.04 秒；使用账面计量 6 秒。恰好一条账单，扣费 USD 0.93、账号成本 USD 0.72、余额 USD 1.07、预占归零。
+- ai-dev 后端已更新至 `0.2.28-happywan-dual-test`（测试镜像 manifest `sha256:410afc45eb7b4aea1e062f4f369ecaadc5b5012903be379f94573e9c95490599`）。测试数据库新增两套参考秒价字段，按秒原账单与余额未变；升级后从原任务再次成功读取并下载，未重复提交。
+- 独立画布 `/assets/index-C_N0r4sB.js` 与控制台 `/workbench/assets/index-B27HUN48.js` 均验证按秒模型可见，未定价的按条模型不出现在可选目录。独立控制台 `/assets/index-C3IhGAHl.js` 在首页、移动端和登录后验证「视频模型系列」弹窗默认 Seedance，HappyWan 显示按秒售价及按条待定状态。
+- 按条计费已通过 `TestSeedanceVideoIsolation` 的模拟上游验收，包含按参考视频实测时长加费、结算去重和跨 Key 隔离。该次验收未发按条真实付费请求。临时上游 Key 验证后已从 ai-dev 账号替换回原有测试凭据；原凭据没有 HappyWan 生成权限，后续实测和上游原任务下载需要仍有效且有权的凭据。生产未变更。
+- 按条售价确认后，已在 ai-dev 的 HappyWan 渠道（ID 4）写入并核对两款模型各自的三档渠道售价与账号成本，分组白名单与上游同名映射均包含两款。已在独立画布与控制台 `/workbench/` 验证同一测试用户可见两个模型，全程拦截视频生成 POST。
+- 独立控制台售价提交 `0ea3cd8` 的测试产物 `/assets/index-CCkrDtt5.js` 已部署 ai-dev。在首页（含键盘切换）、移动端和登录后的 `/keys` 验证「视频模型系列」默认 Seedance，HappyWan 同时展示两套确认售价；登录测试账号读回模型广场 API 的两套三档售价与渠道一致。未改生产静态产物。
+- 秒价调整后，ai-dev HappyWan 渠道与模型广场读回 `0.150` / `0.240` / `0.420`，按条售价与两款上游成本未改。独立控制台 `91a6a72`（`/assets/index-C2GDnv1N.js`）在中文桌面、中文／英文移动端及 `/keys` 验证三档分界、参考视频比较说明及官价脚注；两套测试画布分别验证 `/assets/index-CROv6Qjb.js` 和 `/workbench/assets/index-BMPE6EHY.js` 中的新秒价及两款模型。本轮未付费生成或变更生产。

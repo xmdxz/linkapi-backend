@@ -265,7 +265,12 @@ function formatRange(min: number, max: number | null): string {
 
 function formatInterval(iv: UserPricingInterval, pricing: UserSupportedModelPricing): string {
   if (pricing.billing_mode === BILLING_MODE_VIDEO) {
-    return `${formatScaled(iv.per_request_price, 1)} ${t(prefixKey('unitPerSecond'))}`
+    const base = formatScaled(iv.per_request_price, 1)
+    if (iv.reference_video_per_second_price != null) {
+      const reference = formatScaled(iv.reference_video_per_second_price, 1)
+      return t(prefixKey('videoBasePlusReference'), { base, reference })
+    }
+    return `${base} ${t(prefixKey('unitPerSecond'))}`
   }
   if (pricing.billing_mode === BILLING_MODE_PER_REQUEST || pricing.billing_mode === BILLING_MODE_IMAGE) {
     return formatScaled(iv.per_request_price, 1)

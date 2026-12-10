@@ -1,4 +1,5 @@
 # Seedance 视频生成 API
+HappyWan 是独立视频模型，请参阅 [HappyWan 视频生成 API](happywan-user-api.md)。
 
 使用开通 Seedance 的**本站 API Key**。已有火山方舟客户端请选择 **Ark 兼容接口**；已有 `/v1/videos` 客户端请选择 **视频接口**。两种接口使用同一个 Seedance 模型，选择其中一种提交即可，不要把同一个任务提交两次。
 

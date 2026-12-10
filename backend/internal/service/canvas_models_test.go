@@ -41,3 +41,32 @@ func TestCanvasModelsUnmappedSeedanceAccountIsNotImageUpstream(t *testing.T) {
 	require.Equal(t, []CanvasModel{{Kind: "video", Model: SeedanceModel}}, canvasModels(&Group{}, []Account{account}, "", canvasModelRules{}))
 	require.Empty(t, canvasModels(&Group{}, []Account{account}, "gpt-image-2", canvasModelRules{}))
 }
+
+func TestCanvasModelsHappyWanRequiresExplicitVideoRoute(t *testing.T) {
+	group := &Group{AllowImageGeneration: true}
+	account := Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Credentials: map[string]any{
+		"base_url": "https://video.example.test", openAIEndpointCapabilitiesCredentialKey: []string{string(OpenAIEndpointCapabilitySeedanceNewAPI)},
+		"model_mapping": map[string]any{HappyWanModel: HappyWanModel, "alias": HappyWanModel, "happywan": "seedance-2.5"},
+	}}
+	require.Equal(t, []CanvasModel{{Kind: "video", Model: HappyWanModel}}, canvasModels(group, []Account{account}, "", canvasModelRules{}))
+	require.Empty(t, canvasModels(group, []Account{account}, HappyWanModel, canvasModelRules{mapImage: func(string) string { return "seedance-2.5" }}))
+	group.AllowImageGeneration = false
+	require.Empty(t, canvasModels(group, []Account{account}, HappyWanModel, canvasModelRules{}))
+}
+
+func TestCanvasModelsHappyWanPerVideoRequiresCompletePricing(t *testing.T) {
+	group := &Group{AllowImageGeneration: true}
+	account := Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"base_url": "https://video.example.test", openAIEndpointCapabilitiesCredentialKey: []string{string(OpenAIEndpointCapabilitySeedanceNewAPI)},
+			"model_mapping": map[string]any{HappyWanPerVideoModel: HappyWanPerVideoModel}}}
+	base, rate := 3.0, 0.2
+	price := ChannelModelPricing{Platform: PlatformOpenAI, Models: []string{HappyWanPerVideoModel}, BillingMode: BillingModeVideo}
+	for _, resolution := range []string{"480p", "720p", "1080p"} {
+		price.Intervals = append(price.Intervals, PricingInterval{TierLabel: resolution, PerRequestPrice: &base, ReferenceVideoPerSecondPrice: &rate})
+	}
+	channel := &Channel{ModelPricing: []ChannelModelPricing{price}}
+	rules := canvasModelRules{channel: channel}
+	require.Empty(t, canvasModels(group, []Account{account}, "", rules))
+	channel.AccountStatsPricingRules = []AccountStatsPricingRule{{AccountIDs: []int64{42}, Pricing: []ChannelModelPricing{price}}}
+	require.Equal(t, []CanvasModel{{Kind: "video", Model: HappyWanPerVideoModel}}, canvasModels(group, []Account{account}, "", rules))
+}

@@ -237,20 +237,22 @@
 
         <!-- Image/video mode -->
         <div v-else-if="entry.billing_mode === 'image' || entry.billing_mode === 'video'">
-          <!-- Default image price (per-request, same as per_request mode) -->
-          <label class="mt-3 block text-xs font-medium text-gray-500 dark:text-gray-400">
-            {{ entry.billing_mode === 'video' ? t('admin.channels.form.defaultVideoPrice') : t('admin.channels.form.defaultImagePrice') }}
-            <span class="ml-1 font-normal text-gray-400">$</span>
-          </label>
-          <div class="mt-1 w-48">
-            <input :value="entry.per_request_price" @input="emitField('per_request_price', ($event.target as HTMLInputElement).value)"
-              type="number" step="any" min="0" class="input text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
-          </div>
+          <!-- The per-video model requires explicit tiers, not a default. -->
+          <template v-if="!perVideoHappyWan">
+            <label class="mt-3 block text-xs font-medium text-gray-500 dark:text-gray-400">
+              {{ entry.billing_mode === 'video' ? t('admin.channels.form.defaultVideoPrice') : t('admin.channels.form.defaultImagePrice') }}
+              <span class="ml-1 font-normal text-gray-400">$</span>
+            </label>
+            <div class="mt-1 w-48">
+              <input :value="entry.per_request_price" @input="emitField('per_request_price', ($event.target as HTMLInputElement).value)"
+                type="number" step="any" min="0" class="input text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+            </div>
+          </template>
 
-          <!-- Image tiers -->
+          <!-- Media resolution tiers -->
           <div class="mt-3 flex items-center justify-between">
             <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
-              {{ entry.billing_mode === 'video' ? t('admin.channels.form.videoTiers') : t('admin.channels.form.imageTiers') }}
+              {{ entry.billing_mode === 'video' ? t(perVideoHappyWan ? 'admin.channels.form.perVideoTiers' : 'admin.channels.form.videoTiers') : t('admin.channels.form.imageTiers') }}
             </label>
             <button type="button" @click="addMediaTier" class="text-xs text-primary-600 hover:text-primary-700">
               + {{ t('admin.channels.form.addTier') }}
@@ -262,6 +264,7 @@
               :key="idx"
               :interval="iv"
               :mode="entry.billing_mode"
+              :per-video="perVideoHappyWan"
               @update="updateInterval(idx, $event)"
               @remove="removeInterval(idx)"
             />
@@ -389,6 +392,8 @@ function addInterval() {
   })
   emit('update', { ...props.entry, intervals })
 }
+
+const perVideoHappyWan = computed(() => props.entry.billing_mode === 'video' && props.entry.models.length === 1 && props.entry.models[0] === 'happywan')
 
 function addMediaTier() {
   const intervals = [...(props.entry.intervals || [])]

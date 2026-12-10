@@ -37,6 +37,7 @@ export interface UserPricingInterval {
   cache_write_multiplier?: number | null
   cache_read_multiplier?: number | null
   per_request_price: number | null
+  reference_video_per_second_price?: number | null
 }
 
 export interface UserSupportedModelPricing {

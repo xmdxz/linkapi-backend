@@ -151,13 +151,16 @@ func (s *SeedanceService) settle(ctx context.Context, task *SeedanceTask) error 
 	if err != nil {
 		return err
 	}
-	seconds := decimal.NewFromInt(int64(task.Usage.Seconds)).Add(reference)
-	sale := seconds.Mul(task.Price)
+	if task.UpstreamModel == HappyWanPerVideoModel &&
+		(task.ReferenceVideoPrice == nil || task.SupplierPrice == nil || task.SupplierReferenceVideoPrice == nil) {
+		return ErrSeedanceUnavailable
+	}
+	sale := (seedanceVideoPrice{task.Price, task.ReferenceVideoPrice}).total(task.Usage.Seconds, reference)
 	supplierPrice := seedanceCost[task.Resolution]
 	if task.SupplierPrice != nil {
 		supplierPrice = *task.SupplierPrice
 	}
-	supplierCost := seconds.Mul(supplierPrice)
+	supplierCost := (seedanceVideoPrice{supplierPrice, task.SupplierReferenceVideoPrice}).total(task.Usage.Seconds, reference)
 	total := seedanceMoney(sale)
 	actual := seedanceMoney(sale.Mul(task.Rate))
 	accountCost := seedanceMoney(supplierCost)

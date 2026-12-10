@@ -140,6 +140,7 @@ docs/*
 !docs/COMPOSE_UPDATES.md
 !docs/CANVAS_INTEGRATION.md
 !docs/seedance-user-api.md
+!docs/happywan-user-api.md
 !docs/PAYMENT.md
 !docs/PAYMENT_CN.md
 !docs/ADMIN_PAYMENT_INTEGRATION_API.md

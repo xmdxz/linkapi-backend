@@ -53,21 +53,21 @@ func TestSeedanceChannelVideoTierPrice(t *testing.T) {
 	pricing := &ChannelModelPricing{BillingMode: BillingModeVideo, PerRequestPrice: &base, Intervals: []PricingInterval{
 		{TierLabel: "720P", PerRequestPrice: &tier}, {TierLabel: "1080p", PerRequestPrice: &zero},
 	}}
-	price, err := seedanceVideoTierPrice(pricing, "720p")
+	price, err := seedanceVideoTierPrice(pricing, "720p", false)
 	require.NoError(t, err)
 	require.Equal(t, "0.55", price.String())
-	price, err = seedanceVideoTierPrice(pricing, "480p")
+	price, err = seedanceVideoTierPrice(pricing, "480p", false)
 	require.NoError(t, err)
 	require.Equal(t, "0.4", price.String())
-	_, err = seedanceVideoTierPrice(pricing, "1080p")
+	_, err = seedanceVideoTierPrice(pricing, "1080p", false)
 	require.ErrorIs(t, err, ErrSeedancePriceMissing)
 	pricing.PerRequestPrice = nil
-	_, err = seedanceVideoTierPrice(pricing, "480p")
+	_, err = seedanceVideoTierPrice(pricing, "480p", false)
 	require.ErrorIs(t, err, ErrSeedancePriceMissing)
 	pricing.BillingMode = BillingModePerRequest
-	_, err = seedanceVideoTierPrice(pricing, "720p")
+	_, err = seedanceVideoTierPrice(pricing, "720p", false)
 	require.ErrorIs(t, err, ErrSeedancePriceMissing)
-	_, err = seedanceVideoTierPrice(nil, "720p")
+	_, err = seedanceVideoTierPrice(nil, "720p", false)
 	require.ErrorIs(t, err, ErrSeedancePriceMissing)
 }
 
@@ -305,4 +305,117 @@ func TestSeedanceFinalUsageUsesTrustedSeconds(t *testing.T) {
 	reference, err := decimal.NewFromString("2.5")
 	require.NoError(t, err)
 	require.Equal(t, 4.125, seedanceMoney(decimal.NewFromInt(5).Add(reference).Mul(seedanceCost["720p"])))
+}
+
+func TestHappyWanRequestLimitsAndOpenAIProtocol(t *testing.T) {
+	images := func(count int) string {
+		return `[` + strings.Repeat(`"https://example.test/image.png",`, count-1) + `"https://example.test/image.png"]`
+	}
+	const start = `{"model":"happywan-seconds","prompt":"waves","size":"1920x1080",`
+	const video = `,"reference_videos":["https://example.test/clip.mp4"]`
+	request, err := ParseNewAPISeedanceRequest("application/json", []byte(start+`"seconds":45,"reference_images":`+images(50)+video+`,"reference_video_seconds":45.2}`))
+	require.NoError(t, err)
+	require.NoError(t, request.validateUpstreamModel(HappyWanModel))
+	require.Equal(t, 45, request.Seconds)
+	require.Equal(t, 50, request.referenceImages)
+	require.Equal(t, "45.2", request.ReferenceSecondsEstimate.String())
+	require.NotContains(t, request.fields, "reference_video_seconds")
+	require.Error(t, request.validateUpstreamModel(SeedanceModel))
+	for _, fields := range []string{
+		`"seconds":46`,
+		`"seconds":45,"reference_images":` + images(51),
+		`"seconds":45` + video + `,"reference_video_seconds":45.21`,
+		`"seconds":45,"enable_audio":false`,
+	} {
+		_, err := ParseNewAPISeedanceRequest("application/json", []byte(start+fields+`}`))
+		require.Error(t, err, fields)
+	}
+	request, err = ParseNewAPISeedanceRequest("application/json", []byte(start+`"seconds":4,"reference_audios":["https://example.test/input.wav"]}`))
+	require.NoError(t, err)
+	require.Error(t, request.validateUpstreamModel(HappyWanModel))
+
+	for _, model := range []string{HappyWanModel, "happywan"} {
+		body := []byte(`{"model":"` + model + `","content":[{"type":"text","text":"test"}]}`)
+		_, err := ParseSeedanceRequest(body)
+		require.ErrorContains(t, err, "/v1/videos")
+		_, _, err = ParseSeedanceArkBridgeRequest(body, "")
+		require.ErrorContains(t, err, "/v1/videos")
+	}
+	alias, _, err := ParseSeedanceArkBridgeRequest([]byte(`{"model":"alias","content":[{"type":"text","text":"test"}]}`), "")
+	require.NoError(t, err)
+	require.ErrorContains(t, alias.validateUpstreamModel(HappyWanModel), "/v1/videos")
+	alias, err = ParseNewAPISeedanceRequest("application/json", []byte(`{"model":"alias","prompt":"test","size":"854x480","seconds":4}`))
+	require.NoError(t, err)
+	require.ErrorContains(t, alias.validateUpstreamModel(HappyWanModel), "directly")
+}
+
+func TestHappyWanModelsCannotCrossMap(t *testing.T) {
+	for _, model := range []string{HappyWanPerVideoModel, HappyWanModel} {
+		body := []byte(`{"model":"` + model + `","prompt":"test","size":"854x480","seconds":45}`)
+		request, err := ParseNewAPISeedanceRequest("application/json", body)
+		require.NoError(t, err)
+		require.NoError(t, request.validateUpstreamModel(model))
+		for _, other := range []string{HappyWanModel, HappyWanPerVideoModel, "HappyWan", "alias"} {
+			if model != other {
+				require.Error(t, request.validateUpstreamModel(other))
+			}
+		}
+	}
+}
+
+func TestHappyWanPerVideoPricing(t *testing.T) {
+	base, rate := 2.5, 0.15
+	pricing := &ChannelModelPricing{BillingMode: BillingModeVideo, Intervals: []PricingInterval{
+		{TierLabel: "480p", PerRequestPrice: &base},
+	}}
+	_, err := seedanceVideoPricing(pricing, HappyWanPerVideoModel, "480p")
+	require.ErrorIs(t, err, ErrSeedancePriceMissing)
+	pricing.Intervals[0].ReferenceVideoPerSecondPrice = &rate
+	price, err := seedanceVideoPricing(pricing, HappyWanPerVideoModel, "480p")
+	require.NoError(t, err)
+	require.Equal(t, "2.5", price.total(6, decimal.Zero).String())
+	require.Equal(t, "2.5", price.total(45, decimal.Zero).String())
+	require.Equal(t, "2.875", price.total(45, decimal.New(25, -1)).String())
+}
+
+func TestHappyWanFinalUsageKeepsFractionalReferenceSeconds(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		count      int
+		want       string
+	}{
+		{"final", `{"usage":{"version":1,"state":"final","seconds":45,"reference_video_seconds":45.2}}`, 1, "45.2"},
+		{"legacy without reference", `{"seconds":"45"}`, 0, "0"},
+		{"legacy with reference", `{"seconds":45}`, 1, ""},
+		{"not final", `{"usage":{"version":1,"state":"provisional","seconds":45,"reference_video_seconds":45.2}}`, 1, ""},
+		{"duration above max", `{"usage":{"version":1,"state":"final","seconds":46,"reference_video_seconds":45.2}}`, 1, ""},
+		{"reference above max", `{"usage":{"version":1,"state":"final","seconds":45,"reference_video_seconds":45.21}}`, 1, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var response seedanceResponse
+			require.NoError(t, json.Unmarshal([]byte(tt.body), &response))
+			actual := response.finalUsage(tt.count, HappyWanModel)
+			require.Nil(t, response.finalUsage(tt.count, SeedanceModel))
+			if tt.want == "" {
+				require.Nil(t, actual)
+				return
+			}
+			require.NotNil(t, actual)
+			require.Equal(t, 45, actual.Seconds)
+			require.Equal(t, tt.want, actual.ReferenceSeconds.String())
+		})
+	}
+}
+
+func TestHappyWanRequiresResolutionTier(t *testing.T) {
+	fallback, exact := 1.25, 0.30
+	pricing := &ChannelModelPricing{BillingMode: BillingModeVideo, PerRequestPrice: &fallback, Intervals: []PricingInterval{
+		{TierLabel: "1080p", PerRequestPrice: &exact},
+	}}
+	price, err := seedanceVideoTierPrice(pricing, "1080p", true)
+	require.NoError(t, err)
+	require.Equal(t, "0.3", price.String())
+	_, err = seedanceVideoTierPrice(pricing, "720p", true)
+	require.ErrorIs(t, err, ErrSeedancePriceMissing)
+	require.True(t, seedanceDefaultSupplierPrice(HappyWanModel, "1080p").IsZero())
 }

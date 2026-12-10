@@ -149,6 +149,56 @@ func TestUserAvailableChannel_FieldWhitelist(t *testing.T) {
 	}
 }
 
+func TestUserVideoPricing_ExposesChannelSaleNotAccountCost(t *testing.T) {
+	basePrice, referenceRate, accountRate := 1.80, 0.30, 0.12
+	sale := service.ChannelModelPricing{
+		Platform:    service.PlatformOpenAI,
+		Models:      []string{service.HappyWanPerVideoModel},
+		BillingMode: service.BillingModeVideo,
+		Intervals: []service.PricingInterval{
+			{TierLabel: "720p", PerRequestPrice: &basePrice, ReferenceVideoPerSecondPrice: &referenceRate},
+			{TierLabel: "1080p", PerRequestPrice: &basePrice},
+		},
+	}
+	cost := sale.Clone()
+	cost.Intervals[0].ReferenceVideoPerSecondPrice = &accountRate
+	cost.Intervals[1].ReferenceVideoPerSecondPrice = &accountRate
+	channel := service.Channel{
+		ModelPricing: []service.ChannelModelPricing{sale},
+		AccountStatsPricingRules: []service.AccountStatsPricingRule{
+			{Name: "internal cost rule", Pricing: []service.ChannelModelPricing{cost}},
+		},
+	}
+	models := channel.SupportedModels()
+	require.Len(t, models, 1)
+	available := toUserSupportedModels(models, nil)
+	require.Len(t, available, 1)
+	plaza := toModelPlazaGroupDTO(&service.PlazaGroup{
+		Models: []service.PlazaModel{{Name: models[0].Name, Platform: models[0].Platform, Pricing: models[0].Pricing}},
+	}, nil)
+	require.Len(t, plaza.Models, 1)
+
+	for name, pricing := range map[string]*userSupportedModelPricing{
+		"available channels": available[0].Pricing,
+		"model plaza":        plaza.Models[0].Pricing,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NotNil(t, pricing)
+			raw, err := json.Marshal(pricing)
+			require.NoError(t, err)
+			var body struct {
+				Intervals []map[string]any `json:"intervals"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &body))
+			require.Len(t, body.Intervals, 2)
+			require.Equal(t, basePrice, body.Intervals[0]["per_request_price"])
+			require.Equal(t, referenceRate, body.Intervals[0]["reference_video_per_second_price"])
+			require.NotContains(t, body.Intervals[1], "reference_video_per_second_price")
+			require.NotContains(t, string(raw), "internal cost rule")
+		})
+	}
+}
+
 func TestBuildPlatformSections_GroupsByPlatform(t *testing.T) {
 	// 一个渠道横跨 anthropic / openai / 空平台：应该生成 2 个 section，
 	// 按 platform 字母序排序，各自 groups 和 supported_models 只含同平台条目。

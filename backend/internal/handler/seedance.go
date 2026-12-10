@@ -48,6 +48,10 @@ func (h *OpenAIGatewayHandler) seedanceArkTask(c *gin.Context, key *service.APIK
 		h.seedanceError(c, err)
 		return
 	}
+	if service.IsHappyWanModel(task.UpstreamModel) {
+		h.seedanceError(c, service.ErrSeedanceNotFound)
+		return
+	}
 	if c.Request.Method == http.MethodDelete {
 		c.Header("Allow", "GET")
 		h.errorResponse(c, http.StatusMethodNotAllowed, "unsupported_operation", "This upstream does not support task cancellation or deletion")

@@ -45,6 +45,16 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 	if model == "" {
 		return
 	}
+	publicModel := model
+	if public, ok := service.RequestedPublicModelFromContext(c.Request.Context()); ok {
+		publicModel = public
+	}
+	happyWan := service.IsHappyWanModel(publicModel) || service.IsHappyWanModel(model)
+	if happyWan && (!service.IsDirectHappyWanModel(publicModel) || model != publicModel) {
+		c.Abort()
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "use happywan or happywan-seconds directly with POST /v1/videos")
+		return
+	}
 	ctx := service.WithOpenAIProfitControlSuppressed(c.Request.Context())
 	selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(ctx, apiKey.GroupID, "", "", model, nil,
 		service.OpenAIUpstreamTransportHTTPSSE, service.OpenAIEndpointCapabilitySeedanceNewAPI, false, false, false)
@@ -53,6 +63,11 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 		defer selection.ReleaseFunc()
 	}
 	if errors.Is(err, service.ErrNoAvailableAccounts) || (err == nil && (selection == nil || selection.Account == nil)) {
+		if happyWan {
+			// Never fall through to another video upstream for an unconfigured HappyWan model.
+			c.Abort()
+			h.errorResponse(c, http.StatusNotFound, "not_found_error", "HappyWan is not available for this group")
+		}
 		return
 	}
 	c.Abort()
@@ -73,9 +88,7 @@ func (h *OpenAIGatewayHandler) SeedanceVideoDispatch(c *gin.Context) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
-	if public, ok := service.RequestedPublicModelFromContext(ctx); ok {
-		request.Model = public
-	}
+	request.Model = publicModel
 	setOpsRequestContext(c, request.Model, false)
 
 	subject, hasSubject := middleware.GetAuthSubjectFromContext(c)
@@ -317,7 +330,7 @@ func (h *OpenAIGatewayHandler) seedanceError(c *gin.Context, err error) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 	case errors.Is(err, service.ErrSeedanceQuota):
 		h.errorResponse(c, http.StatusPaymentRequired, "insufficient_quota", err.Error())
-	case errors.Is(err, service.ErrSeedancePriceMissing):
+	case errors.Is(err, service.ErrSeedancePriceMissing), errors.Is(err, service.ErrHappyWanCostMissing):
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_price_not_configured", err.Error())
 	case errors.Is(err, service.ErrSeedanceConflict), errors.Is(err, service.ErrSeedanceNotReady):
 		h.errorResponse(c, http.StatusConflict, "invalid_request_error", err.Error())

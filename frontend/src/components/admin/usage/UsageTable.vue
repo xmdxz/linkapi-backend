@@ -114,7 +114,7 @@
         </template>
 
         <template #cell-reasoning_effort="{ row }">
-          <span v-if="isSecondBilledVideo(row)" data-testid="video-resolution-cell" class="text-sm font-medium text-gray-900 dark:text-white">
+          <span v-if="isVideoUsage(row)" data-testid="video-resolution-cell" class="text-sm font-medium text-gray-900 dark:text-white">
             {{ row.video_resolution || '-' }}
           </span>
           <div v-else-if="showUpstreamEndpoint && hasReasoningEffortDetails(row)" data-testid="reasoning-effort-cell" class="grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-xs">
@@ -173,7 +173,7 @@
 
         <template #cell-tokens="{ row }">
           <!-- 图片生成请求（仅按次计费时显示图片格式） -->
-          <div v-if="isSecondBilledVideo(row)" data-testid="video-usage-cell" class="flex flex-wrap items-center gap-1.5 text-sm">
+          <div v-if="isVideoUsage(row)" data-testid="video-usage-cell" class="flex flex-wrap items-center gap-1.5 text-sm">
             <span class="font-medium text-gray-900 dark:text-white">{{ row.video_count ? t('usage.videoCount', { count: row.video_count }) : t('usage.video') }}</span>
             <span v-if="row.video_resolution" class="text-gray-500 dark:text-gray-400">{{ row.video_resolution }}</span>
             <span v-if="row.video_duration_seconds != null" class="text-gray-500 dark:text-gray-400">{{ t('usage.videoDuration', { seconds: row.video_duration_seconds }) }}</span>
@@ -266,7 +266,7 @@
 
         <!-- 合并首字/总耗时的健康度列：左侧色条上端随首字档、下端随总耗时档，中段(40%-60%)短渐变过渡，便于纵向扫视整体健康状况 -->
         <template #cell-latency="{ row }">
-          <div v-if="isSecondBilledVideo(row)" data-testid="video-latency-cell" class="flex items-baseline gap-2 whitespace-nowrap text-xs" :title="t('usage.videoDurationHint')">
+          <div v-if="isVideoUsage(row)" data-testid="video-latency-cell" class="flex items-baseline gap-2 whitespace-nowrap text-xs" :title="t('usage.videoDurationHint')">
             <span class="text-gray-500 dark:text-gray-400">{{ t('usage.latencyDuration') }}</span>
             <span class="font-medium tabular-nums text-gray-900 dark:text-white">{{ formatDuration(row.duration_ms) }}</span>
           </div>
@@ -682,8 +682,8 @@ const copiedRequestId = ref<string | null>(null)
 const showAccountBilling = props.showAccountBilling
 const showUpstreamEndpoint = props.showUpstreamEndpoint
 const ipGeoBatchLoading = ref(false)
-const isSecondBilledVideo = (row: AdminUsageLog) => row.billing_mode === BILLING_MODE_VIDEO
-const isSeedanceVideoUsage = (row: AdminUsageLog) => isSecondBilledVideo(row) && row.request_id?.startsWith('video_seedance_')
+const isVideoUsage = (row: AdminUsageLog) => row.billing_mode === BILLING_MODE_VIDEO
+const isSeedanceVideoUsage = (row: AdminUsageLog) => isVideoUsage(row) && row.request_id?.startsWith('video_seedance_')
 const downloadingVideos = reactive(new Set<number>())
 
 const downloadUsageVideo = async (id: number) => {
@@ -776,10 +776,16 @@ const videoCostLines = computed(() => {
   if (!row) return []
   const details = videoCostDetails.value
   const seconds = (value: number | string | null | undefined) => value == null ? '–' : t('usage.videoCostSeconds', { seconds: value })
+  const perVideo = row.model === 'happywan' || details?.price_per_video != null
   return [
     { label: t('usage.videoCostTier'), value: row.video_resolution || '–' },
-    { label: t('usage.videoCostPerSecond'), value: details ? t('usage.videoCostUnitPrice', { price: details.price_per_second }) : '–' },
-    { label: t('usage.videoCostBillableSeconds'), value: seconds(details?.billable_seconds) },
+    ...(perVideo ? [
+      { label: t('usage.videoCostBase'), value: details?.price_per_video ? t('usage.videoCostBasePrice', { price: details.price_per_video }) : '–' },
+      { label: t('usage.videoCostReferenceRate'), value: details?.price_per_video ? t('usage.videoCostUnitPrice', { price: details.price_per_second }) : '–' },
+    ] : [
+      { label: t('usage.videoCostPerSecond'), value: details ? t('usage.videoCostUnitPrice', { price: details.price_per_second }) : '–' },
+      { label: t('usage.videoCostBillableSeconds'), value: seconds(details?.billable_seconds) },
+    ]),
     { label: t('usage.videoCostReferenceSeconds'), value: seconds(details?.reference_video_seconds) },
     { label: t('usage.videoCostGeneratedSeconds'), value: seconds(row.video_duration_seconds) },
   ]

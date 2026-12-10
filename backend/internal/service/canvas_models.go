@@ -99,7 +99,10 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 				continue
 			}
 			seedance := account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedanceNewAPI)
-			if seedance && isCanvasSeedanceModel(account.GetMappedModel(model)) {
+			mappedVideo := account.GetMappedModel(model)
+			happyWan := group.AllowImageGeneration && IsDirectHappyWanModel(model) && account.GetModelMapping()[model] == model && mappedVideo == model && imageModel == model &&
+				(model != HappyWanPerVideoModel || canvasHappyWanPerVideoPriced(rules.channel, group.ID, account))
+			if seedance && ((!IsHappyWanModel(model) && isCanvasSeedanceModel(mappedVideo)) || happyWan) {
 				video = true
 			}
 			if !seedance && canvasTextModel(model, imageModel, account.GetMappedModel(imageModel)) && account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityChatCompletions) {
@@ -136,10 +139,36 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 	return models
 }
 
+// The hosted UI offers all three resolutions. Don't advertise the new model
+// until every tier has both a sale price and an explicit supplier cost.
+func canvasHappyWanPerVideoPriced(channel *Channel, groupID int64, account *Account) bool {
+	if channel == nil {
+		return false
+	}
+	sale := channel.GetModelPricingByPlatform(PlatformOpenAI, HappyWanPerVideoModel)
+	var cost *ChannelModelPricing
+	for _, rule := range channel.AccountStatsPricingRules {
+		if matchAccountStatsRule(&rule, account.ID, groupID) {
+			if cost = findPricingForModel(rule.Pricing, account.Platform, HappyWanPerVideoModel); cost != nil {
+				break
+			}
+		}
+	}
+	for _, resolution := range []string{"480p", "720p", "1080p"} {
+		if _, err := seedanceVideoPricing(sale, HappyWanPerVideoModel, resolution); err != nil {
+			return false
+		}
+		if _, err := seedanceVideoPricing(cost, HappyWanPerVideoModel, resolution); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func canvasTextModel(names ...string) bool {
 	for _, name := range names {
 		name = strings.ToLower(name)
-		if validateCompatibleImagesModel(name) == nil || isCanvasSeedanceModel(name) || strings.Contains(name, "embedding") ||
+		if validateCompatibleImagesModel(name) == nil || isCanvasSeedanceModel(name) || IsHappyWanModel(name) || strings.Contains(name, "embedding") ||
 			strings.Contains(name, "audio") || strings.Contains(name, "whisper") || strings.Contains(name, "tts") ||
 			strings.Contains(name, "realtime") || strings.Contains(name, "sora") || strings.Contains(name, "moderation") {
 			return false

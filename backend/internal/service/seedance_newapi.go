@@ -23,15 +23,16 @@ import (
 
 var (
 	ErrSeedanceNotFound         = errors.New("video not found")
-	ErrSeedanceUnavailable      = errors.New("Seedance is temporarily unavailable")
-	ErrSeedanceForbidden        = errors.New("Seedance is unavailable for this group")
+	ErrSeedanceUnavailable      = errors.New("Video generation is temporarily unavailable")
+	ErrSeedanceForbidden        = errors.New("Video generation is unavailable for this group")
 	ErrSeedanceQuota            = errors.New("insufficient available balance or quota for this video")
 	ErrSeedanceConflict         = errors.New("request identifier already used with different inputs")
 	ErrSeedanceTooLarge         = errors.New("video request exceeds 64 MiB")
 	ErrSeedanceNotReady         = errors.New("video content is not ready")
-	ErrSeedanceModelUnsupported = errors.New("model is not supported by the configured Seedance upstream account")
-	ErrSeedanceInvalidRequest   = errors.New("invalid Seedance request")
-	ErrSeedancePriceMissing     = errors.New("configure a positive per-second video price for this model and resolution in the channel")
+	ErrSeedanceModelUnsupported = errors.New("model is not supported by the configured video upstream account")
+	ErrSeedanceInvalidRequest   = errors.New("invalid video request")
+	ErrHappyWanCostMissing      = errors.New("configure account costs for this HappyWan model and resolution")
+	ErrSeedancePriceMissing     = errors.New("configure video pricing for this model and resolution in the channel")
 )
 
 const (
@@ -46,6 +47,8 @@ var seedanceCost = map[string]decimal.Decimal{
 
 func seedanceDefaultSupplierPrice(model, resolution string) decimal.Decimal {
 	switch seedanceModelFamily(model) {
+	case HappyWanModel:
+		return decimal.Zero // happywan must use explicit account cost rules
 	case seedanceStandard:
 		switch resolution {
 		case "480p":
@@ -67,40 +70,42 @@ func seedanceDefaultSupplierPrice(model, resolution string) decimal.Decimal {
 }
 
 type SeedanceTask struct {
-	ID               string
-	UpstreamID       string
-	BaseURL          string
-	Model            string
-	UpstreamModel    string
-	PayloadHash      string
-	ClientRequestID  string
-	UserID           int64
-	KeyID            int64
-	GroupID          int64
-	AccountID        int64
-	SubscriptionID   *int64
-	QuotaPlatform    string
-	HasKeyQuota      bool
-	HasKeyRateLimits bool
-	HasAccountQuota  bool
-	Price            decimal.Decimal
-	SupplierPrice    *decimal.Decimal `json:",omitempty"`
-	Rate             decimal.Decimal
-	AccountRate      float64
-	ReservedUnits    int64
-	ReferenceVideos  int
-	Resolution       string
-	InboundEndpoint  string
-	ClientIP         string `json:",omitempty"`
-	Size             string
-	Seconds          int
-	Status           string
-	Progress         int
-	Usage            *SeedanceUsage
-	CreatedAt        time.Time
-	CompletedAt      time.Time
-	Failure          *seedanceFailure `json:",omitempty"`
-	Revision         uint64
+	ID                          string
+	UpstreamID                  string
+	BaseURL                     string
+	Model                       string
+	UpstreamModel               string
+	PayloadHash                 string
+	ClientRequestID             string
+	UserID                      int64
+	KeyID                       int64
+	GroupID                     int64
+	AccountID                   int64
+	SubscriptionID              *int64
+	QuotaPlatform               string
+	HasKeyQuota                 bool
+	HasKeyRateLimits            bool
+	HasAccountQuota             bool
+	Price                       decimal.Decimal
+	SupplierPrice               *decimal.Decimal `json:",omitempty"`
+	ReferenceVideoPrice         *decimal.Decimal `json:",omitempty"`
+	SupplierReferenceVideoPrice *decimal.Decimal `json:",omitempty"`
+	Rate                        decimal.Decimal
+	AccountRate                 float64
+	ReservedUnits               int64
+	ReferenceVideos             int
+	Resolution                  string
+	InboundEndpoint             string
+	ClientIP                    string `json:",omitempty"`
+	Size                        string
+	Seconds                     int
+	Status                      string
+	Progress                    int
+	Usage                       *SeedanceUsage
+	CreatedAt                   time.Time
+	CompletedAt                 time.Time
+	Failure                     *seedanceFailure `json:",omitempty"`
+	Revision                    uint64
 
 	SubmissionFailure *seedanceSubmissionFailure `json:",omitempty"`
 }
@@ -261,6 +266,9 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		return nil, ErrSeedanceModelUnsupported
 	}
 	upstreamModel := account.GetMappedModel(routingModel)
+	if IsDirectHappyWanModel(upstreamModel) && account.GetModelMapping()[upstreamModel] != upstreamModel {
+		return nil, ErrSeedanceModelUnsupported
+	}
 	if err := req.validateUpstreamModel(upstreamModel); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSeedanceInvalidRequest, err)
 	}
@@ -278,7 +286,7 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 	if err != nil {
 		return nil, err
 	}
-	supplierPrice, err := s.supplierPrice(ctx, key.Group.ID, account, upstreamModel, req.Resolution, price)
+	supplierPrice, err := s.supplierPrice(ctx, key.Group.ID, account, upstreamModel, req.Resolution, price.base)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +298,8 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 	task := &SeedanceTask{
 		ID: id, BaseURL: base, Model: req.Model, UpstreamModel: upstreamModel, PayloadHash: payloadHash, ClientRequestID: req.ClientRequestID,
 		UserID: key.UserID, KeyID: key.ID, GroupID: key.Group.ID, AccountID: account.ID, QuotaPlatform: QuotaPlatform(ctx, key),
-		Price: price, SupplierPrice: &supplierPrice, Rate: decimal.NewFromFloat(rate), AccountRate: account.BillingRateMultiplier(),
+		Price: price.base, SupplierPrice: &supplierPrice.base, ReferenceVideoPrice: price.reference,
+		SupplierReferenceVideoPrice: supplierPrice.reference, Rate: decimal.NewFromFloat(rate), AccountRate: account.BillingRateMultiplier(),
 		HasAccountQuota: account.HasAnyQuotaLimit(), ReferenceVideos: req.ReferenceVideos,
 		Resolution: req.Resolution, InboundEndpoint: req.InboundEndpoint, ClientIP: req.ClientIP, Size: req.Size, Seconds: req.Seconds, CreatedAt: time.Now().UTC(), Status: "submitting",
 	}
@@ -300,8 +309,8 @@ func (s *SeedanceService) Submit(ctx context.Context, key *APIKey, sub *UserSubs
 		}
 		task.SubscriptionID = &sub.ID
 	}
-	reservedSeconds := decimal.NewFromInt(int64(req.Seconds)).Add(req.ReferenceSecondsEstimate)
-	units := reservedSeconds.Mul(task.Price).Mul(task.Rate).Shift(UsageBillingMonetaryScale).Ceil()
+	reservedCost := price.total(req.Seconds, req.ReferenceSecondsEstimate)
+	units := reservedCost.Mul(task.Rate).Shift(UsageBillingMonetaryScale).Ceil()
 	if units.GreaterThan(decimal.NewFromInt(math.MaxInt64)) {
 		return nil, ErrSeedanceUnavailable
 	}
@@ -376,10 +385,22 @@ func (s *SeedanceService) applySubmissionResponse(task *SeedanceTask, response s
 	return s.markSubmissionUncertain(task, response, status)
 }
 
-func (s *SeedanceService) channelPrice(ctx context.Context, groupID int64, requested, mapped, upstream, resolution string) (decimal.Decimal, error) {
+type seedanceVideoPrice struct {
+	base      decimal.Decimal  // per generation second, or per video when reference is set
+	reference *decimal.Decimal // optional separate price for each reference video second
+}
+
+func (p seedanceVideoPrice) total(generationSeconds int, referenceSeconds decimal.Decimal) decimal.Decimal {
+	if p.reference != nil {
+		return p.base.Add(referenceSeconds.Mul(*p.reference))
+	}
+	return decimal.NewFromInt(int64(generationSeconds)).Add(referenceSeconds).Mul(p.base)
+}
+
+func (s *SeedanceService) channelPrice(ctx context.Context, groupID int64, requested, mapped, upstream, resolution string) (seedanceVideoPrice, error) {
 	channels := s.gateway.channelService
 	if channels == nil {
-		return decimal.Zero, ErrSeedancePriceMissing
+		return seedanceVideoPrice{}, ErrSeedancePriceMissing
 	}
 	billingModel := upstream
 	switch channels.ResolveChannelMapping(ctx, groupID, requested).BillingModelSource {
@@ -390,27 +411,50 @@ func (s *SeedanceService) channelPrice(ctx context.Context, groupID int64, reque
 			billingModel = mapped
 		}
 	}
-	return seedanceVideoTierPrice(channels.GetChannelModelPricing(ctx, groupID, billingModel), resolution)
+	return seedanceVideoPricing(channels.GetChannelModelPricing(ctx, groupID, billingModel), upstream, resolution)
 }
 
-func seedanceVideoTierPrice(pricing *ChannelModelPricing, resolution string) (decimal.Decimal, error) {
+func positiveSeedancePrice(price *float64) bool {
+	return price != nil && *price > 0 && !math.IsInf(*price, 0)
+}
+
+func seedanceVideoTierPrice(pricing *ChannelModelPricing, resolution string, requireTier bool) (decimal.Decimal, error) {
 	if pricing == nil || pricing.BillingMode != BillingModeVideo {
 		return decimal.Zero, ErrSeedancePriceMissing
 	}
 	price := pricing.PerRequestPrice
 	if tier := pricing.GetTierByLabel(resolution); tier != nil && tier.PerRequestPrice != nil {
 		price = tier.PerRequestPrice
+	} else if requireTier {
+		return decimal.Zero, ErrSeedancePriceMissing
 	}
-	if price == nil || *price <= 0 || math.IsNaN(*price) || math.IsInf(*price, 0) {
+	if !positiveSeedancePrice(price) {
 		return decimal.Zero, ErrSeedancePriceMissing
 	}
 	return decimal.NewFromFloat(*price), nil
 }
 
-func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, account *Account, model, resolution string, salePrice decimal.Decimal) (decimal.Decimal, error) {
+func seedanceVideoPricing(pricing *ChannelModelPricing, model, resolution string) (seedanceVideoPrice, error) {
+	base, err := seedanceVideoTierPrice(pricing, resolution, IsDirectHappyWanModel(model))
+	if err != nil {
+		return seedanceVideoPrice{}, err
+	}
+	price := seedanceVideoPrice{base: base}
+	if model == HappyWanPerVideoModel {
+		tier := pricing.GetTierByLabel(resolution) // guaranteed present by seedanceVideoTierPrice
+		if !positiveSeedancePrice(tier.ReferenceVideoPerSecondPrice) {
+			return seedanceVideoPrice{}, ErrSeedancePriceMissing
+		}
+		value := decimal.NewFromFloat(*tier.ReferenceVideoPerSecondPrice)
+		price.reference = &value
+	}
+	return price, nil
+}
+
+func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, account *Account, model, resolution string, salePrice decimal.Decimal) (seedanceVideoPrice, error) {
 	channel, err := s.gateway.channelService.GetChannelForGroup(ctx, groupID)
 	if err != nil {
-		return decimal.Zero, err
+		return seedanceVideoPrice{}, err
 	}
 	if channel != nil {
 		for _, rule := range channel.AccountStatsPricingRules {
@@ -418,14 +462,21 @@ func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, acco
 				continue
 			}
 			if pricing := findPricingForModel(rule.Pricing, account.Platform, strings.ToLower(model)); pricing != nil {
-				return seedanceVideoTierPrice(pricing, resolution)
+				price, err := seedanceVideoPricing(pricing, model, resolution)
+				if IsDirectHappyWanModel(model) && err != nil {
+					return seedanceVideoPrice{}, ErrHappyWanCostMissing
+				}
+				return price, err
 			}
 		}
-		if channel.ApplyPricingToAccountStats {
-			return salePrice, nil
+		if channel.ApplyPricingToAccountStats && !IsDirectHappyWanModel(model) {
+			return seedanceVideoPrice{base: salePrice}, nil
 		}
 	}
-	return seedanceDefaultSupplierPrice(model, resolution), nil
+	if IsDirectHappyWanModel(model) {
+		return seedanceVideoPrice{}, ErrHappyWanCostMissing
+	}
+	return seedanceVideoPrice{base: seedanceDefaultSupplierPrice(model, resolution)}, nil
 }
 
 func seedanceReplay(task *SeedanceTask, err error, key *APIKey, payloadHash string) (*SeedanceTask, error) {

@@ -18,6 +18,7 @@ export interface IntervalFormEntry {
   cache_write_multiplier: number | string | null
   cache_read_multiplier: number | string | null
   per_request_price: number | string | null
+  reference_video_per_second_price?: number | string | null
   sort_order: number
 }
 
@@ -239,6 +240,7 @@ export function apiIntervalsToForm(intervals: PricingInterval[]): IntervalFormEn
     cache_write_multiplier: iv.cache_write_multiplier,
     cache_read_multiplier: iv.cache_read_multiplier,
     per_request_price: iv.per_request_price,
+    ...(iv.reference_video_per_second_price != null && { reference_video_per_second_price: iv.reference_video_per_second_price }),
     sort_order: iv.sort_order
   }))
 }
@@ -259,6 +261,7 @@ export function formIntervalsToAPI(intervals: IntervalFormEntry[]): PricingInter
     cache_write_multiplier: toNullableNumber(iv.cache_write_multiplier),
     cache_read_multiplier: toNullableNumber(iv.cache_read_multiplier),
     per_request_price: toNullableNumber(iv.per_request_price),
+    ...(iv.reference_video_per_second_price != null && { reference_video_per_second_price: toNullableNumber(iv.reference_video_per_second_price) }),
     sort_order: iv.sort_order
   }))
 }

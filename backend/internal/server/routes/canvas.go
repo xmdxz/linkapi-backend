@@ -471,7 +471,7 @@ func registerCanvasWorkspace(authenticated *gin.RouterGroup, h *handler.Handlers
 	media.POST("/videos", middleware.RejectConflictingRequestFields(), selectTarget("video"), billing, middleware.GroupModelAllowlist(), func(c *gin.Context) {
 		h.OpenAIGateway.SeedanceVideoDispatch(c)
 		if !c.IsAborted() {
-			middleware.AbortWithError(c, http.StatusServiceUnavailable, "CANVAS_VIDEO_UNAVAILABLE", "Canvas Seedance video is unavailable")
+			middleware.AbortWithError(c, http.StatusServiceUnavailable, "CANVAS_VIDEO_UNAVAILABLE", "Canvas video is unavailable")
 		}
 	})
 	validateTask := func(c *gin.Context) {

@@ -62,6 +62,7 @@ func (s *SeedanceService) UsageVideoDownloadPath(ctx context.Context, record *Us
 
 type SeedanceUsageCostDetails struct {
 	PricePerSecond        string `json:"price_per_second"`
+	PricePerVideo         string `json:"price_per_video,omitempty"`
 	ReferenceVideoSeconds string `json:"reference_video_seconds"`
 	BillableSeconds       string `json:"billable_seconds"`
 }
@@ -77,6 +78,12 @@ func (s *SeedanceService) UsageVideoCostDetails(ctx context.Context, record *Usa
 	reference, err := decimal.NewFromString(task.Usage.ReferenceSeconds.String())
 	if err != nil {
 		return nil, err
+	}
+	if task.ReferenceVideoPrice != nil {
+		return &SeedanceUsageCostDetails{
+			PricePerVideo: task.Price.String(), PricePerSecond: task.ReferenceVideoPrice.String(),
+			ReferenceVideoSeconds: reference.String(), BillableSeconds: reference.String(),
+		}, nil
 	}
 	return &SeedanceUsageCostDetails{
 		PricePerSecond:        task.Price.String(),

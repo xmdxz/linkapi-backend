@@ -211,8 +211,16 @@
                   class="inline-flex items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-800 dark:bg-dark-700/60 dark:text-gray-200"
                 >
                   <span class="font-sans text-gray-400 dark:text-dark-500">{{ tierLabel(iv) }}</span>
-                  {{ paidRequestPrice(m, iv.per_request_price)
-                  }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m) }}</span>
+                  <span v-if="isPerVideo(m) && iv.reference_video_per_second_price != null">
+                    {{ t('modelPlaza.table.videoBasePlusReference', {
+                      base: paidRequestPrice(m, iv.per_request_price),
+                      reference: paidRequestPrice(m, iv.reference_video_per_second_price)
+                    }) }}
+                  </span>
+                  <template v-else>
+                    {{ paidRequestPrice(m, iv.per_request_price)
+                    }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m) }}</span>
+                  </template>
                 </span>
               </div>
               <template v-else-if="m.pricing?.per_request_price != null">
@@ -415,9 +423,13 @@ function billingMode(m: PlazaModel): BillingMode {
   return (m.pricing?.billing_mode || BILLING_MODE_TOKEN) as BillingMode
 }
 
+function isPerVideo(m: PlazaModel): boolean {
+  return billingMode(m) === BILLING_MODE_VIDEO && m.name === 'happywan'
+}
+
 function billingModeLabel(m: PlazaModel): string {
   const mode = billingMode(m)
-  if (mode === BILLING_MODE_VIDEO) return t('modelPlaza.table.perSecond')
+  if (mode === BILLING_MODE_VIDEO) return t(isPerVideo(m) ? 'modelPlaza.table.perVideo' : 'modelPlaza.table.perSecond')
   return mode === BILLING_MODE_IMAGE
     ? t('modelPlaza.table.perImage')
     : t('modelPlaza.table.perRequest')
@@ -487,7 +499,7 @@ function official(value: number | null | undefined): string {
 
 function perUnitSuffix(m: PlazaModel): string {
   const mode = billingMode(m)
-  if (mode === BILLING_MODE_VIDEO) return t('modelPlaza.table.perUnitSecond')
+  if (mode === BILLING_MODE_VIDEO) return t(isPerVideo(m) ? 'modelPlaza.table.perUnitVideo' : 'modelPlaza.table.perUnitSecond')
   return mode === BILLING_MODE_IMAGE
     ? t('modelPlaza.table.perUnitImage')
     : t('modelPlaza.table.perUnitRequest')

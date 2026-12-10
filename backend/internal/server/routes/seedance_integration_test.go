@@ -85,7 +85,7 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	require.NoError(t, rdb.Ping(ctx).Err())
 
 	var submits, downloads, transientQueries atomic.Int64
-	var final atomic.Bool
+	var final, happyWanFinal atomic.Bool
 	var upstreamTasks sync.Map
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer seedance-test-upstream" {
@@ -116,6 +116,16 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 			}
 			if payload.Prompt == "standard" && (payload.Model != "seedance-2.0-seconds" || payload.Size != "1280x720") {
 				t.Errorf("unexpected standard upstream model or size: %q, %q", payload.Model, payload.Size)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if payload.Prompt == "happywan" && (payload.Model != service.HappyWanModel || payload.Seconds != 45 || payload.Size != "1920x1080") {
+				t.Errorf("unexpected HappyWan payload: model=%q seconds=%d size=%q", payload.Model, payload.Seconds, payload.Size)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if payload.Prompt == "happywan-per-video" && (payload.Model != service.HappyWanPerVideoModel || payload.Seconds != 27 || payload.Size != "1920x1080") {
+				t.Errorf("unexpected per-video HappyWan payload: model=%q seconds=%d size=%q", payload.Model, payload.Seconds, payload.Size)
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -153,6 +163,14 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 			return
 		}
 		switch prompt {
+		case "happywan":
+			if !happyWanFinal.Load() {
+				_, _ = io.WriteString(w, `{"status":"completed","usage":{"version":1,"state":"provisional","seconds":45,"reference_video_seconds":0}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"status":"completed","usage":{"version":1,"state":"final","seconds":45,"reference_video_seconds":44.75}}`)
+		case "happywan-per-video":
+			_, _ = io.WriteString(w, `{"status":"completed","usage":{"version":1,"state":"final","seconds":27,"reference_video_seconds":2.5}}`)
 		case "standard":
 			_, _ = io.WriteString(w, `{"status":"completed","usage":{"version":1,"state":"final","seconds":4,"reference_video_seconds":2.5}}`)
 		case "fail":
@@ -540,4 +558,128 @@ func TestSeedanceVideoIsolation(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT account_stats_cost, actual_cost FROM usage_logs WHERE request_id=$1", standardID).Scan(&supplierCost, &actualCost))
 	require.InDelta(t, 1.69, supplierCost, 1e-9)
 	require.InDelta(t, 2.7625, actualCost, 1e-9)
+
+	// HappyWan runs in a separate group, with its own account and price card.
+	happyWanGroup := client.Group.Create().SetName("HappyWan-" + marker).SetPlatform(service.PlatformOpenAI).
+		SetAllowImageGeneration(true).SetRateMultiplier(1).
+		SetModelAllowlist(service.DomainGroupModelAllowlist(service.GroupModelAllowlist{
+			Enabled: true, Models: []string{service.HappyWanModel, service.HappyWanPerVideoModel},
+		})).SaveX(ctx)
+	happyWanAccount := client.Account.Create().SetName("HappyWan-" + marker).SetPlatform(service.PlatformOpenAI).SetType(service.AccountTypeAPIKey).
+		SetCredentials(map[string]any{"base_url": mock.URL, "api_key": "seedance-test-upstream",
+			"openai_capabilities": []string{"seedance_newapi"}, "model_mapping": map[string]any{service.HappyWanModel: service.HappyWanModel, service.HappyWanPerVideoModel: service.HappyWanPerVideoModel}}).
+		SetConcurrency(20).SetSchedulable(true).SaveX(ctx)
+	client.AccountGroup.Create().SetAccountID(happyWanAccount.ID).SetGroupID(happyWanGroup.ID).SaveX(ctx)
+	happyWanUser := client.User.Create().SetEmail("happywan-" + marker + "@example.test").SetPasswordHash("test").SetBalance(150).SetConcurrency(20).SaveX(ctx)
+	happyWanKey := client.APIKey.Create().SetUserID(happyWanUser.ID).SetGroupID(happyWanGroup.ID).SetName("HappyWan owner").SetKey("sk-" + uuid.NewString()).SetQuota(150).SaveX(ctx)
+	otherHappyWanKey := client.APIKey.Create().SetUserID(happyWanUser.ID).SetGroupID(happyWanGroup.ID).SetName("another key").SetKey("sk-" + uuid.NewString()).SaveX(ctx)
+	happyWanSale, happyWanCost := 0.41, 0.30 // synthetic fixture; not a deployment price
+	happyWanPrices := []service.ChannelModelPricing{{
+		Platform: service.PlatformOpenAI, Models: []string{service.HappyWanModel}, BillingMode: service.BillingModeVideo,
+		Intervals: []service.PricingInterval{{TierLabel: "1080p", PerRequestPrice: &happyWanSale}},
+	}}
+	happyWanChannel, err := channels.Create(ctx, &service.CreateChannelInput{Name: "HappyWan-" + marker,
+		GroupIDs: []int64{happyWanGroup.ID}, BillingModelSource: service.BillingModelSourceUpstream,
+		ModelPricing: happyWanPrices, ApplyPricingToAccountStats: true})
+	require.NoError(t, err)
+	const happyWanBody = `{"model":"happywan-seconds","prompt":"happywan","size":"1920x1080","seconds":45,"reference_video_seconds":45.2,
+		"reference_videos":["https://example.test/reference.mp4"],"metadata":{"client_request_id":"case-happywan"}}`
+	before = submits.Load()
+	w = call(http.MethodPost, "/v1/videos", owner.Key, happyWanBody, false)
+	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	w = call(http.MethodPost, arkBase, happyWanKey.Key, `{"model":"happywan-seconds","content":[{"type":"text","text":"happywan"}]}`, false)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	w = call(http.MethodPost, "/v1/videos", happyWanKey.Key, happyWanBody, false)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "account costs")
+	require.Equal(t, before, submits.Load())
+
+	happyWanRules := []service.AccountStatsPricingRule{{Name: "HappyWan supplier", AccountIDs: []int64{happyWanAccount.ID}, Pricing: []service.ChannelModelPricing{{
+		Platform: service.PlatformOpenAI, Models: []string{service.HappyWanModel}, BillingMode: service.BillingModeVideo,
+		Intervals: []service.PricingInterval{{TierLabel: "1080p", PerRequestPrice: &happyWanCost}},
+	}}}}
+	_, err = channels.Update(ctx, happyWanChannel.ID, &service.UpdateChannelInput{AccountStatsPricingRules: &happyWanRules})
+	require.NoError(t, err)
+	w = call(http.MethodPost, "/v1/videos", happyWanKey.Key, happyWanBody, false)
+	happyWanID := taskID(w)
+	require.Contains(t, w.Body.String(), `"model":"happywan-seconds"`)
+	require.Equal(t, happyWanID, taskID(call(http.MethodPost, "/v1/videos", happyWanKey.Key, happyWanBody, false)))
+	require.Equal(t, before+1, submits.Load())
+	happyWanPath := "/v1/videos/" + happyWanID
+	storedHappyWan, err := store.Get(ctx, happyWanID)
+	require.NoError(t, err)
+	require.EqualValues(t, 3698200000, storedHappyWan.ReservedUnits) // (45 + 45.2) × .41
+	require.Eventually(t, func() bool {
+		return strings.Contains(call(http.MethodGet, happyWanPath, happyWanKey.Key, "", false).Body.String(), `"progress":99`)
+	}, 12*time.Second, 100*time.Millisecond)
+	var happyWanCount int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE request_id=$1", happyWanID).Scan(&happyWanCount))
+	require.Zero(t, happyWanCount)
+	require.Equal(t, float64(150), client.User.GetX(ctx, happyWanUser.ID).Balance)
+	require.Equal(t, http.StatusConflict, call(http.MethodGet, happyWanPath+"/content", happyWanKey.Key, "", true).Code)
+
+	happyWanFinal.Store(true)
+	require.Eventually(t, func() bool {
+		return strings.Contains(call(http.MethodGet, happyWanPath, happyWanKey.Key, "", false).Body.String(), `"status":"completed"`)
+	}, 12*time.Second, 100*time.Millisecond)
+	w = call(http.MethodGet, happyWanPath, happyWanKey.Key, "", false)
+	require.Contains(t, w.Body.String(), `"reference_video_seconds":44.75`)
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, happyWanPath, otherHappyWanKey.Key, "", false).Code)
+	require.Equal(t, http.StatusNotFound, call(http.MethodHead, happyWanPath+"/content", otherHappyWanKey.Key, "", true).Code)
+	require.Equal(t, http.StatusNotFound, call(http.MethodGet, arkBase+"/"+happyWanID, happyWanKey.Key, "", false).Code)
+	w = call(http.MethodGet, happyWanPath+"/content", happyWanKey.Key, "", true)
+	require.Equal(t, http.StatusPartialContent, w.Code, w.Body.String())
+	require.Equal(t, "mp4!", w.Body.String())
+	require.Equal(t, http.StatusPartialContent, call(http.MethodHead, happyWanPath+"/content", happyWanKey.Key, "", true).Code)
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*), max(account_stats_cost), max(actual_cost) FROM usage_logs WHERE request_id=$1", happyWanID).
+		Scan(&happyWanCount, &supplierCost, &actualCost))
+	require.Equal(t, 1, happyWanCount)
+	require.InDelta(t, 26.925, supplierCost, 1e-9) // (45 + 44.75) × .30
+	require.InDelta(t, 36.7975, actualCost, 1e-9)  // (45 + 44.75) × .41
+	require.InDelta(t, 150-36.7975, client.User.GetX(ctx, happyWanUser.ID).Balance, 1e-9)
+
+	// Fixed base plus only reference video seconds; 27 generated seconds do not multiply the base.
+	const perVideoBody = `{"model":"happywan","prompt":"happywan-per-video","size":"1920x1080","seconds":27,"reference_video_seconds":3.25,
+		"reference_videos":["https://example.test/reference.mp4"],"metadata":{"client_request_id":"case-happywan-per-video"}}`
+	before = submits.Load()
+	require.Equal(t, http.StatusServiceUnavailable, call(http.MethodPost, "/v1/videos", happyWanKey.Key, perVideoBody, false).Code)
+	perVideoSale, perVideoCost, refSale, refCost := 9.0, 5.0, 0.40, 0.20 // synthetic fixture
+	denominated := func(base, reference *float64) service.ChannelModelPricing {
+		return service.ChannelModelPricing{Platform: service.PlatformOpenAI, Models: []string{service.HappyWanPerVideoModel}, BillingMode: service.BillingModeVideo,
+			Intervals: []service.PricingInterval{{TierLabel: "1080p", PerRequestPrice: base, ReferenceVideoPerSecondPrice: reference}}}
+	}
+	happyWanPrices = append(happyWanPrices, denominated(&perVideoSale, &refSale))
+	_, err = channels.Update(ctx, happyWanChannel.ID, &service.UpdateChannelInput{ModelPricing: &happyWanPrices})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusServiceUnavailable, call(http.MethodPost, "/v1/videos", happyWanKey.Key, perVideoBody, false).Code)
+	require.Equal(t, before, submits.Load())
+	happyWanRules[0].Pricing = append(happyWanRules[0].Pricing, denominated(&perVideoCost, &refCost))
+	_, err = channels.Update(ctx, happyWanChannel.ID, &service.UpdateChannelInput{AccountStatsPricingRules: &happyWanRules})
+	require.NoError(t, err)
+	perVideoID := taskID(call(http.MethodPost, "/v1/videos", happyWanKey.Key, perVideoBody, false))
+	storedPerVideo, err := store.Get(ctx, perVideoID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1030000000, storedPerVideo.ReservedUnits) // 9 + 3.25 × .40
+	require.Equal(t, perVideoID, taskID(call(http.MethodPost, "/v1/videos", happyWanKey.Key, perVideoBody, false)))
+	require.Equal(t, before+1, submits.Load())
+	perVideoPath := "/v1/videos/" + perVideoID
+	require.Eventually(t, func() bool {
+		return strings.Contains(call(http.MethodGet, perVideoPath, happyWanKey.Key, "", false).Body.String(), `"status":"completed"`)
+	}, 12*time.Second, 100*time.Millisecond)
+	require.Equal(t, http.StatusNotFound, call(http.MethodHead, perVideoPath+"/content", otherHappyWanKey.Key, "", true).Code)
+	require.Equal(t, http.StatusPartialContent, call(http.MethodHead, perVideoPath+"/content", happyWanKey.Key, "", true).Code)
+	var generated, videoCount int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*), max(account_stats_cost), max(actual_cost), max(video_duration_seconds), max(video_count) FROM usage_logs WHERE request_id=$1", perVideoID).
+		Scan(&happyWanCount, &supplierCost, &actualCost, &generated, &videoCount))
+	require.Equal(t, 1, happyWanCount)
+	require.Equal(t, 1, videoCount)
+	require.Equal(t, 27, generated)
+	require.InDelta(t, 5.5, supplierCost, 1e-9)
+	require.InDelta(t, 10, actualCost, 1e-9)
+	require.InDelta(t, 150-36.7975-10, client.User.GetX(ctx, happyWanUser.ID).Balance, 1e-9)
+	storedPerVideo, err = store.Get(ctx, perVideoID)
+	require.NoError(t, err)
+	require.Zero(t, storedPerVideo.ReservedUnits)
+
+	require.InDelta(t, 46.7975, client.APIKey.GetX(ctx, happyWanKey.ID).QuotaUsed, 1e-9)
 }

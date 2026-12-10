@@ -1842,6 +1842,7 @@ export type ImageSizeBreakdown = Record<string, number>
 
 export interface VideoUsageCostDetails {
   price_per_second: string
+  price_per_video?: string
   reference_video_seconds: string
   billable_seconds: string
 }
