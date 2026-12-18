@@ -35,9 +35,9 @@ func NewAPIKeyAuthMiddleware(apiKeyService *service.APIKeyService, subscriptionS
 //   - 鉴权（Authentication）：验证 Key 有效性、用户状态、IP 限制 —— 始终执行
 //   - 计费执行（Billing Enforcement）：过期/配额/订阅/余额检查 —— skipBilling 时整块跳过
 //
-// /v1/usage、/v1/sub2api/billing 端点与异步生图任务查询只需鉴权，不需要计费执行。
+// /v1/usage、/v1/sub2api/billing、任务结果查询与暂存文件删除只需鉴权，不需要计费执行。
 // usage 允许过期/配额耗尽的 Key 查询自身用量，billing 用于读取当前 Key 的倍率配置，
-// 异步生图查询允许已耗尽额度的 Key 拉取自身任务结果。
+// 任务查询和暂存文件删除允许已耗尽额度的 Key 访问自身资源。
 func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, cfg *config.Config) gin.HandlerFunc {
 	return gatewayKeyAuth(apiKeyService, subscriptionService, cfg, nil)
 }
@@ -226,11 +226,14 @@ func applyGatewayKey(c *gin.Context, apiKey *service.APIKey, apiKeyService *serv
 	ctx = service.WithHeaderOverrideRequestScope(ctx, apiKey.User.ID, apiKey.ID, apiKey.GroupID)
 	c.Request = c.Request.WithContext(ctx)
 	billingInfoRequest := c.Request.URL.Path == "/v1/sub2api/billing"
-	// Async image task polling only reads data that already belongs to the
-	// authenticated key and must remain available after the completed
-	// generation consumes the key's remaining balance.
-	skipBilling := c.Request.URL.Path == "/v1/usage" || billingInfoRequest || isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) ||
-		isCanvasImageTaskRead(c) || isSeedanceTaskRead(c)
+	// Task polling and staged file cleanup must still work when the key
+	// has no remaining balance. The handlers still enforce ownership.
+	skipBilling := c.Request.URL.Path == "/v1/usage" ||
+		billingInfoRequest ||
+		isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) ||
+		isCanvasImageTaskRead(c) ||
+		isSeedanceTaskRead(c) ||
+		isStagedFileDelete(c.Request.Method, c.Request.URL.Path)
 
 	// ── 4. SimpleMode → early return ─────────────────────────────
 
@@ -385,6 +388,8 @@ func isOpenAICompatibleAPIKeyRequest(c *gin.Context) bool {
 		"/openai/v1/responses",
 		"/responses",
 		"/backend-api/codex/responses",
+		"/v1/files",
+		"/files",
 	} {
 		if path == root || strings.HasPrefix(path, root+"/") {
 			return true
@@ -417,6 +422,13 @@ func isCanvasImageTaskRead(c *gin.Context) bool {
 	return c.GetInt64(CanvasTaskKeyContext) > 0 &&
 		((c.Request.Method == http.MethodGet && strings.HasSuffix(c.FullPath(), "/v1/images/tasks/:task_id")) ||
 			(c.Request.Method == http.MethodPost && strings.HasSuffix(c.FullPath(), "/v1/images/tasks/:task_id/ack")))
+}
+
+func isStagedFileDelete(method, path string) bool {
+	if method != http.MethodDelete {
+		return false
+	}
+	return strings.HasPrefix(path, "/v1/files/") || strings.HasPrefix(path, "/files/")
 }
 
 // GetAPIKeyFromContext 从上下文中获取API key

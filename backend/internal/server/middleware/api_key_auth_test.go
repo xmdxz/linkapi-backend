@@ -1551,6 +1551,63 @@ func TestAPIKeyAuthOpenAIQuotaErrorFormat(t *testing.T) {
 	require.Equal(t, "insufficient_quota", response.Error.Code)
 }
 
+func TestAPIKeyAuthStagedFileDeleteSkipsBillingButRequiresAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	user := &service.User{ID: 11, Status: service.StatusActive}
+	repo := &stubApiKeyRepo{getByKey: func(_ context.Context, key string) (*service.APIKey, error) {
+		apiKey := &service.APIKey{ID: 105, UserID: user.ID, Key: key, User: user}
+		switch key {
+		case "exhausted-file-key":
+			apiKey.Status = service.StatusAPIKeyQuotaExhausted
+		case "disabled-file-key":
+			apiKey.Status = service.StatusDisabled
+		default:
+			return nil, service.ErrAPIKeyNotFound
+		}
+		return apiKey, nil
+	}}
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	svc := service.NewAPIKeyService(repo, nil, nil, nil, nil, nil, cfg)
+	router := gin.New()
+	router.Use(gin.HandlerFunc(NewAPIKeyAuthMiddleware(svc, nil, cfg)))
+	handler := func(c *gin.Context) {
+		key, ok := GetAPIKeyFromContext(c)
+		require.True(t, ok)
+		require.Equal(t, int64(105), key.ID)
+		c.Status(http.StatusNoContent)
+	}
+	for _, root := range []string{"/v1/files", "/files"} {
+		router.DELETE(root+"/:file_id", handler)
+		router.POST(root, handler)
+	}
+	for _, tc := range []struct {
+		name, method, path, key string
+		status                  int
+	}{
+		{"delete", http.MethodDelete, "/v1/files/file_staged", "exhausted-file-key", http.StatusNoContent},
+		{"delete alias", http.MethodDelete, "/files/file_staged", "exhausted-file-key", http.StatusNoContent},
+		{"disabled key", http.MethodDelete, "/v1/files/file_staged", "disabled-file-key", http.StatusUnauthorized},
+		{"unknown key", http.MethodDelete, "/v1/files/file_staged", "invalid-file-key", http.StatusUnauthorized},
+		{"upload requires quota", http.MethodPost, "/v1/files", "exhausted-file-key", http.StatusTooManyRequests},
+		{"upload alias requires quota", http.MethodPost, "/files", "exhausted-file-key", http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("x-api-key", tc.key)
+			router.ServeHTTP(w, req)
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.status == http.StatusTooManyRequests {
+				var resp struct {
+					Error struct{ Code string } `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+				require.Equal(t, "insufficient_quota", resp.Error.Code)
+			}
+		})
+	}
+}
+
 func TestAPIKeyAuthQuotaErrorKeepsLegacyFormatOutsideResponses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

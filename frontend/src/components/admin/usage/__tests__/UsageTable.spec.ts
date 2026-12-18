@@ -581,7 +581,7 @@ describe('admin UsageTable tooltip', () => {
     expect(text.includes('↳gpt-5.5-2026-01-01') || text.includes('↳ gpt-5.5-2026-01-01')).toBe(visible)
   })
 
-  it('shows requested and forwarded reasoning effort separately when they differ', () => {
+  it('shows requested, forwarded and reported reasoning effort in separate fields', () => {
     const wrapper = mount(UsageTable, {
       props: {
         data: [{
@@ -589,6 +589,7 @@ describe('admin UsageTable tooltip', () => {
           model: 'gpt-5.4',
           reasoning_effort: 'max',
           upstream_reasoning_effort: 'xhigh',
+          upstream_response_reasoning_effort: 'high',
         }],
         loading: false,
         columns: [],
@@ -603,19 +604,18 @@ describe('admin UsageTable tooltip', () => {
       },
     })
 
-    const text = wrapper.text()
-    expect(text).toContain('Max')
-    expect(text).toContain('XHigh')
-    expect(text).toContain('↳')
+    const cell = wrapper.get('[data-testid="reasoning-effort-cell"]')
+    expect(cell.element.textContent).toBe('usage.requestedReasoningEffortShortMaxusage.outboundReasoningEffortShortXHighusage.reportedReasoningEffortShortHigh')
   })
 
-  it('shows a single reasoning effort when requested matches forwarded', () => {
+  it('shows matching requested and forwarded reasoning effort with a missing reported value', () => {
     const wrapper = mount(UsageTable, {
       props: {
         data: [{
           request_id: 'req-admin-effort-2',
           model: 'gpt-5.6-sol',
           reasoning_effort: 'max',
+          upstream_reasoning_effort: 'max',
         }],
         loading: false,
         columns: [],
@@ -630,9 +630,8 @@ describe('admin UsageTable tooltip', () => {
       },
     })
 
-    const text = wrapper.text()
-    expect(text).toContain('Max')
-    expect(text).not.toContain('↳')
+    const cell = wrapper.get('[data-testid="reasoning-effort-cell"]')
+    expect(cell.element.textContent).toBe('usage.requestedReasoningEffortShortMaxusage.outboundReasoningEffortShortMaxusage.reportedReasoningEffortShort-')
   })
 
   it('hides mapped reasoning effort for user rows that only have the requested value', () => {
@@ -644,6 +643,7 @@ describe('admin UsageTable tooltip', () => {
           reasoning_effort: 'max',
         }],
         loading: false,
+        showUpstreamEndpoint: false,
         columns: [],
       },
       global: {
@@ -656,9 +656,7 @@ describe('admin UsageTable tooltip', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('Max')
-    expect(wrapper.text()).not.toContain('XHigh')
-    expect(wrapper.text()).not.toContain('↳')
+    expect(wrapper.get('[data-testid="reasoning-effort-cell"]').text()).toBe('Max')
   })
 
 	it.each([
@@ -699,6 +697,39 @@ describe('admin UsageTable tooltip', () => {
 		const text = wrapper.text()
 		expect(text).toContain('gpt-5.6-sol')
 		expect(text).toContain('gpt-5.5')
+		expect(text).toContain(responseModel)
+		expect(text).toContain(expectedBadge)
+	})
+
+	it.each([
+		{ sent: 'gemini-4-carbon-high', responseModel: 'gemini-4-carbon', expectedBadge: 'Possible version variant' },
+		{ sent: 'gemini-4-neon-xhigh', responseModel: 'gemini-4-neon', expectedBadge: 'Possible version variant' },
+		{ sent: 'gemini-4-neon-high', responseModel: 'gemini-4-neon-low', expectedBadge: 'Different model' },
+		{ sent: 'gemini-4-carbon-high', responseModel: 'gemini-4-neon', expectedBadge: 'Different model' },
+	])('classifies legacy Gemini tier audit rows $sent -> $responseModel', ({ sent, responseModel, expectedBadge }) => {
+		const wrapper = mount(UsageTable, {
+			props: {
+				data: [{
+					request_id: `req-${sent}-${responseModel}`,
+					model: sent,
+					upstream_model: sent,
+					upstream_response_model: responseModel,
+					upstream_model_mismatch: true,
+				}],
+				loading: false,
+				columns: [],
+			},
+			global: {
+				stubs: {
+					DataTable: DataTableStub,
+					EmptyState: true,
+					Icon: true,
+					Teleport: true,
+				},
+			},
+		})
+
+		const text = wrapper.text()
 		expect(text).toContain(responseModel)
 		expect(text).toContain(expectedBadge)
 	})
