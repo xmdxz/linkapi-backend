@@ -32,6 +32,7 @@ var (
 	ErrSeedanceModelUnsupported = errors.New("model is not supported by the configured video upstream account")
 	ErrSeedanceInvalidRequest   = errors.New("invalid video request")
 	ErrHappyWanCostMissing      = errors.New("configure account costs for this HappyWan model and resolution")
+	ErrSeedance26CostMissing    = errors.New("configure account costs for Seedance 2.6 and this resolution")
 	ErrSeedancePriceMissing     = errors.New("configure video pricing for this model and resolution in the channel")
 )
 
@@ -46,6 +47,9 @@ var seedanceCost = map[string]decimal.Decimal{
 }
 
 func seedanceDefaultSupplierPrice(model, resolution string) decimal.Decimal {
+	if model == Seedance26Model {
+		return decimal.Zero // Seedance 2.6 requires explicit account cost rules
+	}
 	switch seedanceModelFamily(model) {
 	case HappyWanModel:
 		return decimal.Zero // happywan must use explicit account cost rules
@@ -435,7 +439,7 @@ func seedanceVideoTierPrice(pricing *ChannelModelPricing, resolution string, req
 }
 
 func seedanceVideoPricing(pricing *ChannelModelPricing, model, resolution string) (seedanceVideoPrice, error) {
-	base, err := seedanceVideoTierPrice(pricing, resolution, IsDirectHappyWanModel(model))
+	base, err := seedanceVideoTierPrice(pricing, resolution, IsDirectHappyWanModel(model) || model == Seedance26Model)
 	if err != nil {
 		return seedanceVideoPrice{}, err
 	}
@@ -456,6 +460,13 @@ func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, acco
 	if err != nil {
 		return seedanceVideoPrice{}, err
 	}
+	var missingCost error
+	switch {
+	case IsDirectHappyWanModel(model):
+		missingCost = ErrHappyWanCostMissing
+	case model == Seedance26Model:
+		missingCost = ErrSeedance26CostMissing
+	}
 	if channel != nil {
 		for _, rule := range channel.AccountStatsPricingRules {
 			if !matchAccountStatsRule(&rule, account.ID, groupID) {
@@ -463,18 +474,18 @@ func (s *SeedanceService) supplierPrice(ctx context.Context, groupID int64, acco
 			}
 			if pricing := findPricingForModel(rule.Pricing, account.Platform, strings.ToLower(model)); pricing != nil {
 				price, err := seedanceVideoPricing(pricing, model, resolution)
-				if IsDirectHappyWanModel(model) && err != nil {
-					return seedanceVideoPrice{}, ErrHappyWanCostMissing
+				if missingCost != nil && err != nil {
+					return seedanceVideoPrice{}, missingCost
 				}
 				return price, err
 			}
 		}
-		if channel.ApplyPricingToAccountStats && !IsDirectHappyWanModel(model) {
+		if channel.ApplyPricingToAccountStats && missingCost == nil {
 			return seedanceVideoPrice{base: salePrice}, nil
 		}
 	}
-	if IsDirectHappyWanModel(model) {
-		return seedanceVideoPrice{}, ErrHappyWanCostMissing
+	if missingCost != nil {
+		return seedanceVideoPrice{}, missingCost
 	}
 	return seedanceVideoPrice{base: seedanceDefaultSupplierPrice(model, resolution)}, nil
 }

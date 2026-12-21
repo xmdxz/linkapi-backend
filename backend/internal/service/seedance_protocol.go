@@ -17,6 +17,8 @@ import (
 
 const (
 	SeedanceModel         = "seedance-2.5"
+	Seedance26Model       = "seedance-2.6"
+	seedance4KResolution  = "4k"
 	HappyWanModel         = "happywan-seconds"
 	HappyWanPerVideoModel = "happywan"
 	SeedanceBodyLimit     = 64 << 20
@@ -67,10 +69,12 @@ func seedanceLimitsForModel(model string) seedanceLimits {
 }
 
 var seedanceRatios = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"}
+var seedance26Resolutions = []string{"720p", "1080p", seedance4KResolution}
 var seedanceSizes = map[string][]string{
-	"480p":  {"854x480", "480x854", "640x480", "480x640", "480x480", "1120x480", "adaptive-480p"},
-	"720p":  {"1280x720", "720x1280", "960x720", "720x960", "720x720", "1680x720", "adaptive-720p"},
-	"1080p": {"1920x1080", "1080x1920", "1440x1080", "1080x1440", "1080x1080", "2520x1080", "adaptive-1080p"},
+	"480p":               {"854x480", "480x854", "640x480", "480x640", "480x480", "1120x480", "adaptive-480p"},
+	"720p":               {"1280x720", "720x1280", "960x720", "720x960", "720x720", "1680x720", "adaptive-720p"},
+	"1080p":              {"1920x1080", "1080x1920", "1440x1080", "1080x1440", "1080x1080", "2520x1080", "adaptive-1080p"},
+	seedance4KResolution: {"3840x2160", "2160x3840", "2880x2160", "2160x2880", "2160x2160", "5040x2160", "adaptive-4k"},
 }
 
 type SeedanceRequest struct {
@@ -98,6 +102,12 @@ func (r *SeedanceRequest) validateUpstreamModel(model string) error {
 	limits := seedanceLimitsForModel(model)
 	if r.Seconds > limits.seconds {
 		return fmt.Errorf("seconds must be an integer from 4 to %d for this model", limits.seconds)
+	}
+	if model == Seedance26Model && r.Resolution == "480p" {
+		return errors.New("Seedance 2.6 supports only 720p, 1080p and 4K")
+	}
+	if model != Seedance26Model && r.Resolution == seedance4KResolution {
+		return errors.New("4K is only supported by Seedance 2.6")
 	}
 	if !limits.allow1080p && r.Resolution != "480p" && r.Resolution != "720p" {
 		return errors.New("Seedance 2.0 models support only 480p and 720p")
@@ -271,7 +281,19 @@ func parseSeedanceVideoRequest(contentType string, body []byte) (*SeedanceReques
 	if err != nil {
 		return nil, err
 	}
-	output["size"] = seedanceJSON(size)
+	if resolution == seedance4KResolution {
+		// Use the upstream resolution/ratio form so the provider chooses its
+		// native 4K pixel dimensions, including for non-16:9 and adaptive.
+		output["resolution"] = seedanceJSON(resolution)
+		for i, candidate := range seedanceSizes[resolution] {
+			if candidate == size {
+				output["aspect_ratio"] = seedanceJSON(seedanceRatios[i])
+				break
+			}
+		}
+	} else {
+		output["size"] = seedanceJSON(size)
+	}
 	var clientID string
 	if raw, exists := input["metadata"]; exists {
 		var metadata map[string]json.RawMessage

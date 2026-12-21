@@ -70,3 +70,24 @@ func TestCanvasModelsHappyWanPerVideoRequiresCompletePricing(t *testing.T) {
 	channel.AccountStatsPricingRules = []AccountStatsPricingRule{{AccountIDs: []int64{42}, Pricing: []ChannelModelPricing{price}}}
 	require.Equal(t, []CanvasModel{{Kind: "video", Model: HappyWanPerVideoModel}}, canvasModels(group, []Account{account}, "", rules))
 }
+
+func TestCanvasModelsSeedance26RequiresBothCards(t *testing.T) {
+	group := &Group{AllowImageGeneration: true}
+	account := Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"base_url": "https://video.example.test", openAIEndpointCapabilitiesCredentialKey: []string{string(OpenAIEndpointCapabilitySeedanceNewAPI)},
+			"model_mapping": map[string]any{Seedance26Model: Seedance26Model}}}
+	rate := 0.39
+	price := ChannelModelPricing{Platform: PlatformOpenAI, Models: []string{Seedance26Model}, BillingMode: BillingModeVideo}
+	for _, resolution := range seedance26Resolutions {
+		price.Intervals = append(price.Intervals, PricingInterval{TierLabel: resolution, PerRequestPrice: &rate})
+	}
+	channel := &Channel{ModelPricing: []ChannelModelPricing{price}}
+	rules := canvasModelRules{channel: channel}
+	require.Empty(t, canvasModels(group, []Account{account}, Seedance26Model, rules))
+	partial := price.Clone()
+	partial.Intervals = partial.Intervals[:2]
+	channel.AccountStatsPricingRules = []AccountStatsPricingRule{{AccountIDs: []int64{42}, Pricing: []ChannelModelPricing{partial}}}
+	require.Empty(t, canvasModels(group, []Account{account}, Seedance26Model, rules))
+	channel.AccountStatsPricingRules[0].Pricing[0] = price
+	require.Equal(t, []CanvasModel{{Kind: "video", Model: Seedance26Model}}, canvasModels(group, []Account{account}, Seedance26Model, rules))
+}

@@ -101,8 +101,16 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 			seedance := account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedanceNewAPI)
 			mappedVideo := account.GetMappedModel(model)
 			happyWan := group.AllowImageGeneration && IsDirectHappyWanModel(model) && account.GetModelMapping()[model] == model && mappedVideo == model && imageModel == model &&
-				(model != HappyWanPerVideoModel || canvasHappyWanPerVideoPriced(rules.channel, group.ID, account))
-			if seedance && ((!IsHappyWanModel(model) && isCanvasSeedanceModel(mappedVideo)) || happyWan) {
+				(model != HappyWanPerVideoModel || canvasVideoPriced(rules.channel, group.ID, account, model, model, []string{"480p", "720p", "1080p"}))
+			seedanceVideo := !IsHappyWanModel(model) && isCanvasSeedanceModel(mappedVideo)
+			if mappedVideo == Seedance26Model {
+				billingModel := model
+				if rules.channel != nil && rules.channel.BillingModelSource == BillingModelSourceUpstream {
+					billingModel = mappedVideo
+				}
+				seedanceVideo = group.AllowImageGeneration && canvasVideoPriced(rules.channel, group.ID, account, billingModel, mappedVideo, seedance26Resolutions)
+			}
+			if seedance && (seedanceVideo || happyWan) {
 				video = true
 			}
 			if !seedance && canvasTextModel(model, imageModel, account.GetMappedModel(imageModel)) && account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityChatCompletions) {
@@ -141,24 +149,24 @@ func canvasModels(group *Group, accounts []Account, requestedModel string, rules
 
 // The hosted UI offers all three resolutions. Don't advertise the new model
 // until every tier has both a sale price and an explicit supplier cost.
-func canvasHappyWanPerVideoPriced(channel *Channel, groupID int64, account *Account) bool {
+func canvasVideoPriced(channel *Channel, groupID int64, account *Account, billingModel, upstreamModel string, resolutions []string) bool {
 	if channel == nil {
 		return false
 	}
-	sale := channel.GetModelPricingByPlatform(PlatformOpenAI, HappyWanPerVideoModel)
+	sale := channel.GetModelPricingByPlatform(PlatformOpenAI, billingModel)
 	var cost *ChannelModelPricing
 	for _, rule := range channel.AccountStatsPricingRules {
 		if matchAccountStatsRule(&rule, account.ID, groupID) {
-			if cost = findPricingForModel(rule.Pricing, account.Platform, HappyWanPerVideoModel); cost != nil {
+			if cost = findPricingForModel(rule.Pricing, account.Platform, upstreamModel); cost != nil {
 				break
 			}
 		}
 	}
-	for _, resolution := range []string{"480p", "720p", "1080p"} {
-		if _, err := seedanceVideoPricing(sale, HappyWanPerVideoModel, resolution); err != nil {
+	for _, resolution := range resolutions {
+		if _, err := seedanceVideoPricing(sale, upstreamModel, resolution); err != nil {
 			return false
 		}
-		if _, err := seedanceVideoPricing(cost, HappyWanPerVideoModel, resolution); err != nil {
+		if _, err := seedanceVideoPricing(cost, upstreamModel, resolution); err != nil {
 			return false
 		}
 	}

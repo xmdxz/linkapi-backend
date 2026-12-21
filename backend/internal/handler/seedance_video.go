@@ -330,7 +330,7 @@ func (h *OpenAIGatewayHandler) seedanceError(c *gin.Context, err error) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 	case errors.Is(err, service.ErrSeedanceQuota):
 		h.errorResponse(c, http.StatusPaymentRequired, "insufficient_quota", err.Error())
-	case errors.Is(err, service.ErrSeedancePriceMissing), errors.Is(err, service.ErrHappyWanCostMissing):
+	case errors.Is(err, service.ErrSeedancePriceMissing), errors.Is(err, service.ErrHappyWanCostMissing), errors.Is(err, service.ErrSeedance26CostMissing):
 		h.errorResponse(c, http.StatusServiceUnavailable, "video_price_not_configured", err.Error())
 	case errors.Is(err, service.ErrSeedanceConflict), errors.Is(err, service.ErrSeedanceNotReady):
 		h.errorResponse(c, http.StatusConflict, "invalid_request_error", err.Error())

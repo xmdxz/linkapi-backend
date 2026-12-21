@@ -155,6 +155,9 @@ func (s *SeedanceService) settle(ctx context.Context, task *SeedanceTask) error 
 		(task.ReferenceVideoPrice == nil || task.SupplierPrice == nil || task.SupplierReferenceVideoPrice == nil) {
 		return ErrSeedanceUnavailable
 	}
+	if task.UpstreamModel == Seedance26Model && task.SupplierPrice == nil {
+		return ErrSeedance26CostMissing
+	}
 	sale := (seedanceVideoPrice{task.Price, task.ReferenceVideoPrice}).total(task.Usage.Seconds, reference)
 	supplierPrice := seedanceCost[task.Resolution]
 	if task.SupplierPrice != nil {

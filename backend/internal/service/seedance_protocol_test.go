@@ -16,6 +16,60 @@ type seedanceCostTestStore struct {
 	task *SeedanceTask
 }
 
+func TestSeedance26SubmissionResolutions(t *testing.T) {
+	for _, tc := range []struct{ fields, resolution, ratio string }{
+		{`"size":"1280x720"`, "720p", ""},
+		{`"size":"1920x1080"`, "1080p", ""},
+		{`"resolution":"4K","aspect_ratio":"9:16"`, "4k", "9:16"},
+		{`"size":"3840x2160"`, "4k", "16:9"},
+		{`"size":"854x480"`, "480p", ""},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			// Validate by resolved model, including an API-facing alias.
+			req, err := ParseNewAPISeedanceRequest("application/json", []byte(`{"model":"video-alias","prompt":"waves","seconds":4,`+tc.fields+`}`))
+			require.NoError(t, err)
+			require.Equal(t, tc.resolution, req.Resolution)
+			if tc.resolution == "480p" {
+				require.ErrorContains(t, req.validateUpstreamModel(Seedance26Model), "720p, 1080p and 4K")
+				require.NoError(t, req.validateUpstreamModel(SeedanceModel))
+				return
+			}
+			require.NoError(t, req.validateUpstreamModel(Seedance26Model))
+			if tc.ratio != "" {
+				require.ErrorContains(t, req.validateUpstreamModel(SeedanceModel), "only supported by Seedance 2.6")
+				require.Error(t, req.validateUpstreamModel(HappyWanModel))
+				require.JSONEq(t, `"4k"`, string(req.fields["resolution"]))
+				require.JSONEq(t, `"`+tc.ratio+`"`, string(req.fields["aspect_ratio"]))
+				require.NotContains(t, req.fields, "size")
+			}
+		})
+	}
+	req, _, err := ParseSeedanceArkBridgeRequest([]byte(`{"model":"seedance-2.6","content":[{"type":"text","text":"waves"}],"resolution":"4k","ratio":"16:9","duration":4}`), "")
+	require.NoError(t, err)
+	require.NoError(t, req.validateUpstreamModel(Seedance26Model))
+	require.Equal(t, "16:9", (&SeedanceTask{Resolution: req.Resolution, Size: req.Size}).AspectRatio())
+}
+
+func TestSeedance26ExplicitPriceUsesFinalReferenceSeconds(t *testing.T) {
+	base, saleRate, costRate := 10.0, 2.52, 1.56
+	pricing := &ChannelModelPricing{BillingMode: BillingModeVideo, PerRequestPrice: &base,
+		Intervals: []PricingInterval{{TierLabel: "4K", PerRequestPrice: &saleRate}}}
+	sale, err := seedanceVideoPricing(pricing, Seedance26Model, "4k")
+	require.NoError(t, err)
+	pricing.Intervals[0].PerRequestPrice = &costRate
+	cost, err := seedanceVideoPricing(pricing, Seedance26Model, "4k")
+	require.NoError(t, err)
+	response := seedanceResponse{Usage: json.RawMessage(`{"version":1,"state":"final","seconds":4,"reference_video_seconds":2.5}`)}
+	usage := response.finalUsage(1, Seedance26Model)
+	require.NotNil(t, usage)
+	ref := decimal.RequireFromString(usage.ReferenceSeconds.String())
+	require.Equal(t, "16.38", sale.total(usage.Seconds, ref).String())
+	require.Equal(t, "10.14", cost.total(usage.Seconds, ref).String())
+	_, err = seedanceVideoPricing(pricing, Seedance26Model, "720p")
+	require.ErrorIs(t, err, ErrSeedancePriceMissing)
+	require.True(t, seedanceDefaultSupplierPrice(Seedance26Model, "720p").IsZero())
+}
+
 func (s seedanceCostTestStore) Get(context.Context, string) (*SeedanceTask, error) {
 	return s.task, nil
 }
@@ -121,7 +175,7 @@ func TestSeedanceArkBridgeAcceptsFramesAndRejectsIncompatibleOptions(t *testing.
 	for _, fields := range []string{
 		`"generate_audio":false`, `"duration":-1`, `"seed":42`, `"return_last_frame":true`,
 		`"output_format":"mov"`, `"omni_reference_task_type":"reference"`, `"omni_reference_task_type":"edit"`,
-		`"omni_reference_task_type":"extend"`, `"watermark":false`, `"watermark":true`, `"resolution":"4k"`,
+		`"omni_reference_task_type":"extend"`, `"watermark":false`, `"watermark":true`,
 		`"metadata":{"client_request_id":"mismatch"}`,
 	} {
 		_, _, err := ParseSeedanceArkBridgeRequest([]byte(`{"model":"seedance-2.5","content":[{"type":"text","text":"waves"}],`+fields+`}`), "client-task")

@@ -397,9 +397,9 @@ const perVideoHappyWan = computed(() => props.entry.billing_mode === 'video' && 
 
 function addMediaTier() {
   const intervals = [...(props.entry.intervals || [])]
-  const labels = props.entry.billing_mode === 'video'
-    ? ['480p', '720p', '1080p']
-    : ['1K', '2K', '4K', 'HD']
+  const isSeedance26 = props.entry.models.length === 1 && props.entry.models[0] === 'seedance-2.6'
+  const videoLabels = isSeedance26 ? ['720p', '1080p', '4k'] : ['480p', '720p', '1080p']
+  const labels = props.entry.billing_mode === 'video' ? videoLabels : ['1K', '2K', '4K', 'HD']
   intervals.push({
     min_tokens: 0, max_tokens: null, tier_label: labels[intervals.length] || '',
     input_price: null, output_price: null, cache_write_price: null,
