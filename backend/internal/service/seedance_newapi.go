@@ -611,6 +611,7 @@ func (s *SeedanceService) jsonRequest(ctx context.Context, account *Account, tar
 		if decodeErr == nil || json.Valid(raw) {
 			result.errorCode = openAIPassthroughClientErrorCode(account, raw)
 			message := sanitizeOpenAIPassthroughClientErrorText(account, extractUpstreamErrorMessage(raw))
+			message = contentModerationURLSpanPattern.ReplaceAllString(message, "[upstream URL redacted]")
 			if !strings.HasPrefix(message, "{") && !strings.HasPrefix(message, "[") {
 				result.errorMessage = truncateString(redactContentModerationSecrets(message), 2048)
 			}
