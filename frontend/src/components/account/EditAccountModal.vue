@@ -11,6 +11,13 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
+      <div v-if="account.platform === 'openai' && account.type === 'apikey'" class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+        <label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input v-model="upstreamModelSyncEnabled" type="checkbox" />
+          {{ t('admin.modelSync.accountTitle') }}
+        </label>
+        <p class="input-hint">{{ t('admin.modelSync.accountHint') }}</p>
+      </div>
       <div>
         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label class="input-label mb-0">{{ t('common.name') }}</label>
@@ -3729,6 +3736,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const upstreamModelSyncEnabled = ref(false)
 const browserTimeZone = getBrowserTimeZone()
 
 const selectableGroups = computed(() => {
@@ -4973,6 +4981,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   mixedScheduling.value = false
   allowOverages.value = false
 	const extra = newAccount.extra as Record<string, unknown> | undefined
+  upstreamModelSyncEnabled.value = extra?.upstream_model_sync_enabled === true
 	mixedScheduling.value = extra?.mixed_scheduling === true
 	allowOverages.value = extra?.allow_overages === true
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
@@ -6926,6 +6935,12 @@ const handleSubmit = async () => {
       delete sanitizedExtra.auto_reset_credit_5h_threshold
       delete sanitizedExtra.auto_reset_credit_7d_threshold
       delete sanitizedExtra.codex_auto_reset_credit_state
+    }
+
+    if (props.account.platform === 'openai' && props.account.type === 'apikey') {
+      const extra = (updatePayload.extra ?? props.account.extra ?? {}) as Record<string, unknown>
+      updatePayload.extra = { ...extra, upstream_model_sync_enabled: upstreamModelSyncEnabled.value }
+      delete (updatePayload.extra as Record<string, unknown>).upstream_model_sync_catalog
     }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {

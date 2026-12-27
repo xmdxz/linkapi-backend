@@ -58,6 +58,7 @@ type Channel struct {
 	FeaturesConfig     map[string]any // 渠道功能配置（如 web search emulation）
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	ExpectedUpdatedAt  *time.Time // optional write precondition, not persisted
 
 	// 关联的分组 ID 列表
 	GroupIDs []int64

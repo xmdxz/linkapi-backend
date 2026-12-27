@@ -30,14 +30,21 @@ func GroupModelAllowlistFromDomain(cfg domain.GroupModelAllowlist) GroupModelAll
 
 // supplementUnmappedOpenAIModels ensures a partial mapping catalog does not
 // hide models from unmapped or unrestricted passthrough OpenAI accounts.
-// An empty catalog is left unchanged so callers retain their existing
-// discovery fallback.
+// An empty legacy catalog is left unchanged for callers that use fallback.
+// An explicitly empty synced catalog contributes no models itself, but must
+// not hide the models of an unmanaged account in the same group.
 func supplementUnmappedOpenAIModels(accounts []Account, models []string) []string {
-	if len(models) == 0 {
+	if len(models) == 0 && !slices.ContainsFunc(accounts, func(a Account) bool {
+		_, authoritative := syncedModelIndex(&a)
+		return authoritative
+	}) {
 		return models
 	}
 	for i := range accounts {
 		account := &accounts[i]
+		if _, authoritative := syncedModelIndex(account); authoritative {
+			continue
+		}
 		unrestrictedPassthrough := account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled()
 		if account.Platform == PlatformOpenAI && (unrestrictedPassthrough || len(account.GetModelMapping()) == 0) {
 			return dedupeAndSortModelIDs(slices.Concat(models, openai.DefaultModelIDs()))

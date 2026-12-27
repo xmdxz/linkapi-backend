@@ -101,6 +101,7 @@ export interface CreateChannelRequest {
 }
 
 export interface UpdateChannelRequest {
+  expected_updated_at?: string
   name?: string
   description?: string
   status?: string
@@ -209,5 +210,16 @@ export async function syncPricingModels(platform: string): Promise<SyncPricingMo
   return data
 }
 
-const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels }
+export interface UpstreamPricingGaps {
+  status: string
+  models: string[]
+  observed_at?: string
+}
+
+export async function getUpstreamPricingGaps(id: number): Promise<UpstreamPricingGaps> {
+  const { data } = await apiClient.get<UpstreamPricingGaps>(`/admin/channels/${id}/pricing/upstream-gaps`)
+  return data
+}
+
+const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels, getUpstreamPricingGaps }
 export default channelsAPI

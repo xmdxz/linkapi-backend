@@ -22,10 +22,14 @@ func isRetiredOpenAISubscriptionModel(account *Account, upstreamModel string) bo
 // allowed, but a public alias targeting retired GPT-5.5 is not.
 func openAIModelRetiredForAccounts(accounts []Account, modelID string) bool {
 	retired := false
+	managed := false
 	for i := range accounts {
 		account := &accounts[i]
 		if !account.IsOpenAI() {
 			continue
+		}
+		if _, authoritative := syncedModelIndex(account); authoritative {
+			managed = true
 		}
 		target := resolveOpenAIAccountUpstreamModelForRequest(account, modelID, false)
 		if isRetiredOpenAISubscriptionModel(account, target) {
@@ -34,7 +38,7 @@ func openAIModelRetiredForAccounts(accounts []Account, modelID string) bool {
 			return false
 		}
 	}
-	return retired
+	return retired || managed
 }
 
 func filterRetiredOpenAIModelIDs(accounts []Account, models []string) []string {
@@ -84,7 +88,8 @@ func filterRetiredOpenAIPublicModelsBody(body []byte, accounts []Account, codex 
 // Compact-only administrator mappings are evaluated against their actual
 // target, without treating an old client-visible name as a retired target.
 func supportsOpenAIRequestModel(account *Account, requestedModel string, requireCompact bool) bool {
-	if isRetiredOpenAISubscriptionModel(account, resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)) {
+	target := resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
+	if isRetiredOpenAISubscriptionModel(account, target) || (upstreamModelSyncEnabled(account) && !modelAllowedBySyncedCatalog(account, target)) {
 		return false
 	}
 	return account.isModelMappingSupported(requestedModel)

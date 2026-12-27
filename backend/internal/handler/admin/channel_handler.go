@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -19,11 +20,36 @@ type ChannelHandler struct {
 	channelService *service.ChannelService
 	billingService *service.BillingService
 	pricingService *service.PricingService
+	modelSync      *service.UpstreamModelSyncService
 }
 
 // NewChannelHandler creates a new admin channel handler
 func NewChannelHandler(channelService *service.ChannelService, billingService *service.BillingService, pricingService *service.PricingService) *ChannelHandler {
 	return &ChannelHandler{channelService: channelService, billingService: billingService, pricingService: pricingService}
+}
+
+func ProvideChannelHandler(ch *service.ChannelService, billing *service.BillingService, pricing *service.PricingService, modelSync *service.UpstreamModelSyncService) *ChannelHandler {
+	h := NewChannelHandler(ch, billing, pricing)
+	h.modelSync = modelSync
+	return h
+}
+
+func (h *ChannelHandler) UpstreamModelPricingGaps(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.ErrorFrom(c, infraerrors.BadRequest("INVALID_CHANNEL_ID", "Invalid channel ID"))
+		return
+	}
+	if h.modelSync == nil {
+		response.Success(c, service.UpstreamPricingGapResult{Status: "disabled", Models: []string{}})
+		return
+	}
+	result, err := h.modelSync.Gaps(c.Request.Context(), id)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
 }
 
 // --- Request / Response types ---
@@ -43,6 +69,7 @@ type createChannelRequest struct {
 }
 
 type updateChannelRequest struct {
+	ExpectedUpdatedAt          *time.Time                        `json:"expected_updated_at"`
 	Name                       string                            `json:"name" binding:"omitempty,max=100"`
 	Description                *string                           `json:"description"`
 	Status                     string                            `json:"status" binding:"omitempty,oneof=active disabled"`
@@ -545,6 +572,7 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 	}
 
 	input := &service.UpdateChannelInput{
+		ExpectedUpdatedAt:          req.ExpectedUpdatedAt,
 		Name:                       req.Name,
 		Description:                req.Description,
 		Status:                     req.Status,

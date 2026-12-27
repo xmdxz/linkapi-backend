@@ -19,9 +19,10 @@ import (
 )
 
 var (
-	ErrChannelNotFound       = infraerrors.NotFound("CHANNEL_NOT_FOUND", "channel not found")
-	ErrChannelExists         = infraerrors.Conflict("CHANNEL_EXISTS", "channel name already exists")
-	ErrGroupAlreadyInChannel = infraerrors.Conflict(
+	ErrChannelNotFound         = infraerrors.NotFound("CHANNEL_NOT_FOUND", "channel not found")
+	ErrChannelRevisionConflict = infraerrors.Conflict("CHANNEL_REVISION_CONFLICT", "渠道在编辑期间已更新，请关闭编辑窗口并刷新后重试 / Channel changed; reload and try again")
+	ErrChannelExists           = infraerrors.Conflict("CHANNEL_EXISTS", "channel name already exists")
+	ErrGroupAlreadyInChannel   = infraerrors.Conflict(
 		"GROUP_ALREADY_IN_CHANNEL",
 		"one or more groups already belong to another channel",
 	)
@@ -905,6 +906,9 @@ func formatMaxTokens(max *int) string {
 
 // Create 创建渠道
 func (s *ChannelService) Create(ctx context.Context, input *CreateChannelInput) (*Channel, error) {
+	if err := validateUpstreamModelPricingConfig(input.FeaturesConfig); err != nil {
+		return nil, err
+	}
 	exists, err := s.repo.ExistsByName(ctx, input.Name)
 	if err != nil {
 		return nil, fmt.Errorf("check channel exists: %w", err)
@@ -971,7 +975,14 @@ func (s *ChannelService) Update(ctx context.Context, id int64, input *UpdateChan
 		return nil, fmt.Errorf("get channel: %w", err)
 	}
 
+	channel.ExpectedUpdatedAt = input.ExpectedUpdatedAt
+	if channel.ExpectedUpdatedAt == nil && channel.upstreamModelPricingConfig().AutoImport {
+		channel.ExpectedUpdatedAt = &channel.UpdatedAt
+	}
 	if err := s.applyUpdateInput(ctx, channel, input); err != nil {
+		return nil, err
+	}
+	if err := validateUpstreamModelPricingConfig(channel.FeaturesConfig); err != nil {
 		return nil, err
 	}
 
@@ -1040,11 +1051,17 @@ func (s *ChannelService) applyUpdateInput(ctx context.Context, channel *Channel,
 	}
 	if input.FeaturesConfig != nil {
 		features := mergeWebSearchEmulationDimensions(channel.FeaturesConfig, input.FeaturesConfig)
-		if previous, exists := channel.FeaturesConfig[featureKeyCodexAlphaSearchGroups]; exists {
-			if _, replaced := features[featureKeyCodexAlphaSearchGroups]; !replaced {
-				features = deepCopyFeaturesConfig(features)
-				features[featureKeyCodexAlphaSearchGroups] = previous
+		for _, key := range []string{featureKeyCodexAlphaSearchGroups, UpstreamModelPricingConfigKey} {
+			if previous, exists := channel.FeaturesConfig[key]; exists {
+				if _, replaced := features[key]; !replaced {
+					features = deepCopyFeaturesConfig(features)
+					features[key] = previous
+				}
 			}
+		}
+		if v, exists := features[UpstreamModelPricingConfigKey]; exists && v == nil {
+			features = deepCopyFeaturesConfig(features)
+			delete(features, UpstreamModelPricingConfigKey)
 		}
 		channel.FeaturesConfig = features
 	}
@@ -1312,6 +1329,7 @@ type CreateChannelInput struct {
 
 // UpdateChannelInput 更新渠道输入
 type UpdateChannelInput struct {
+	ExpectedUpdatedAt          *time.Time
 	Name                       string
 	Description                *string
 	Status                     string

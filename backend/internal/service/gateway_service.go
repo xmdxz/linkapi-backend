@@ -1707,6 +1707,15 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 	hasAnyMapping := false
 
 	for _, acc := range accounts {
+		if platform == PlatformOpenAI {
+			if models, authoritative := syncedOpenAIVisibleModels(&acc); authoritative {
+				hasAnyMapping = true
+				for _, id := range models {
+					modelSet[id] = struct{}{}
+				}
+				continue
+			}
+		}
 		// Default passthrough accepts models independently of model_mapping, so a
 		// stale mapping on a passthrough account must not narrow the public list.
 		// Treat it like an unmapped account: skip its mapping here and let

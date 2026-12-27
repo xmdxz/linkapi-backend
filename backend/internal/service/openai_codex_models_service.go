@@ -287,6 +287,15 @@ func openAIConfiguredCodexModelIDs(accounts []Account) []string {
 		if account.Platform != PlatformOpenAI {
 			continue
 		}
+		if live, authoritative := syncedOpenAIVisibleModels(account); authoritative {
+			for _, id := range live {
+				if _, exists := seen[id]; !exists {
+					seen[id] = struct{}{}
+					models = append(models, id)
+				}
+			}
+			continue
+		}
 		for modelID := range account.GetModelMapping() {
 			modelID = strings.TrimSpace(modelID)
 			if modelID == "" || strings.Contains(modelID, "*") {

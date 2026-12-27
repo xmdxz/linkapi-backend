@@ -175,6 +175,29 @@
         <form id="channel-form" @submit.prevent="handleSubmit" class="flex-1 overflow-y-auto pt-4">
           <!-- Basic Settings Tab -->
           <div v-show="activeTab === 'basic'" class="space-y-5">
+            <fieldset class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+              <legend class="px-1 text-sm font-medium">{{ t('admin.modelSync.channelTitle') }}</legend>
+              <p class="input-hint">{{ t('admin.modelSync.channelHint') }}</p>
+              <label class="input-label" for="upstream-pricing-source">{{ t('admin.modelSync.accountId') }}</label>
+              <input id="upstream-pricing-source" v-model.number="upstreamPricingAccount" class="input" type="number" min="1" step="1" />
+              <template v-if="upstreamPricingAccount">
+                <label class="flex cursor-pointer items-center gap-2 text-sm">
+                  <input v-model="upstreamPriceImport" type="checkbox" /> {{ t('admin.modelSync.autoImport') }}
+                </label>
+                <template v-if="upstreamPriceImport">
+                  <label for="upstream-price-email" class="input-label">{{ t('admin.modelSync.email') }}</label>
+                  <input id="upstream-price-email" v-model.trim="upstreamPriceEmail" type="email" required class="input" />
+                </template>
+              </template>
+              <button v-if="editingChannel && upstreamPricingAccount" type="button" class="btn btn-secondary" :disabled="loadingUpstreamGaps" @click="loadUpstreamGaps">
+                {{ t('admin.modelSync.check') }}
+              </button>
+              <p v-if="upstreamGaps" class="input-hint">{{ t('admin.modelSync.status.' + upstreamGaps.status) }}<span v-if="upstreamGaps.observed_at"> · {{ formatDate(upstreamGaps.observed_at) }}</span></p>
+              <ul v-if="upstreamGaps?.models.length" class="max-h-32 list-disc overflow-y-auto pl-5 text-sm">
+                <li v-for="model in upstreamGaps.models" :key="model">{{ model }}</li>
+              </ul>
+            </fieldset>
+
             <!-- Name -->
             <div>
               <label class="input-label">{{ t('admin.channels.form.name', 'Name') }} <span class="text-red-500">*</span></label>
@@ -680,6 +703,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { adminAPI } from '@/api/admin'
+import type { UpstreamPricingGaps } from '@/api/admin/channels'
 import type { Channel, ChannelModelPricing, CreateChannelRequest, UpdateChannelRequest, AccountStatsPricingRule } from '@/api/admin/channels'
 import type { PricingFormEntry } from '@/components/admin/channel/types'
 import { apiIntervalsToForm, apiTimePricingToForm, createDefaultTimePricingForm, findModelConflict, formIntervalsToAPI, formReasoningEffortMultipliersToAPI, formTimePricingToAPI, isValidPositiveMultiplier, mTokToPerToken, perTokenToMTok, validateIntervals, validateReasoningEffortMultipliers, validateTimePricing } from '@/components/admin/channel/types'
@@ -704,6 +728,27 @@ import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const upstreamPricingAccount = ref<number | ''>('')
+const upstreamPriceImport = ref(false)
+const upstreamPriceEmail = ref('')
+const upstreamGaps = ref<UpstreamPricingGaps | null>(null)
+const loadingUpstreamGaps = ref(false)
+
+async function loadUpstreamGaps() {
+  const id = editingChannel.value?.id
+  if (!id || loadingUpstreamGaps.value) return
+  loadingUpstreamGaps.value = true
+  upstreamGaps.value = null
+  try {
+    const gaps = await adminAPI.channels.getUpstreamPricingGaps(id)
+    if (editingChannel.value?.id === id) upstreamGaps.value = gaps
+  } catch {
+    if (editingChannel.value?.id === id) appStore.showError(t('admin.modelSync.checkFailed'))
+  } finally {
+    loadingUpstreamGaps.value = false
+  }
+}
+
 
 // Web Search global enabled state (loaded once on mount)
 // Platforms that support the account-level Web Search emulation toggle
@@ -1285,6 +1330,12 @@ function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[
   )
   // Channel-level boolean: lets users see the actual response model in usage records.
   featuresConfig.expose_response_model = !!form.expose_response_model
+  featuresConfig.upstream_model_pricing_sync = upstreamPricingAccount.value ? {
+    account_id: upstreamPricingAccount.value,
+    auto_import: upstreamPriceImport.value,
+    email: upstreamPriceEmail.value,
+  } : null
+
 
   return { group_ids: uniqueGroupIds, model_pricing, model_mapping, features_config: featuresConfig }
 }
@@ -1467,6 +1518,10 @@ function handleSort(key: string, order: 'asc' | 'desc') {
 
 // ── Dialog ──
 function resetForm() {
+  upstreamPricingAccount.value = ''
+  upstreamPriceImport.value = false
+  upstreamPriceEmail.value = ''
+  upstreamGaps.value = null
   form.name = ''
   form.description = ''
   form.status = 'active'
@@ -1490,6 +1545,11 @@ async function openCreateDialog() {
 
 async function openEditDialog(channel: Channel) {
   editingChannel.value = channel
+  const upstream = channel.features_config?.upstream_model_pricing_sync as { account_id?: number; auto_import?: boolean; email?: string } | undefined
+  upstreamPricingAccount.value = upstream?.account_id || ''
+  upstreamPriceImport.value = upstream?.auto_import === true
+  upstreamPriceEmail.value = upstream?.email || ''
+  upstreamGaps.value = null
   form.name = channel.name
   form.description = channel.description || ''
   form.status = channel.status
@@ -1723,6 +1783,7 @@ async function handleSubmit() {
   try {
     if (editingChannel.value) {
       const req: UpdateChannelRequest = {
+        expected_updated_at: editingChannel.value.updated_at,
         name: form.name.trim(),
         description: form.description.trim(),
         status: form.status,

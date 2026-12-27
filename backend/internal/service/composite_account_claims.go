@@ -59,6 +59,10 @@ func CompositeAccountClaimStrength(account *Account, model string) CompositeClai
 		return CompositeClaimNone
 	}
 
+	if _, authoritative := syncedModelIndex(account); authoritative && !account.IsModelSupported(model) {
+		return CompositeClaimNone
+	}
+
 	mapping := account.GetModelMapping()
 	if account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled() {
 		// 未开启按模型筛选的 OpenAI 透传账号忽略残留旧 model_mapping（#4936）：

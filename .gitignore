@@ -139,6 +139,7 @@ docs/*
 !docs/mcp.md
 !docs/COMPOSE_UPDATES.md
 !docs/QUALITY_SCHEDULING.md
+!docs/UPSTREAM_MODEL_SYNC.md
 !docs/CANVAS_INTEGRATION.md
 !docs/seedance-user-api.md
 !docs/happywan-user-api.md
