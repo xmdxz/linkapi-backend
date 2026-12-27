@@ -555,6 +555,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/quality-scheduling',
+    name: 'AdminQualityScheduling',
+    component: () => import('@/views/admin/QualitySchedulingView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Quality Scheduling',
+      titleKey: 'nav.qualityScheduling'
+    }
+  },
+  {
     path: '/admin/plugins',
     name: 'AdminPlugins',
     component: () => import('@/views/admin/PluginsView.vue'),

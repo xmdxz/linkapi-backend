@@ -44,6 +44,9 @@ func RegisterAdminRoutes(
 
 		// 分组管理
 		registerGroupRoutes(admin, h)
+		admin.GET("/quality-scheduling", h.OpenAIGateway.GetQualityScheduling)
+		admin.GET("/quality-scheduling/:group_id/accounts", h.OpenAIGateway.GetQualityAccountOptions)
+		admin.PUT("/quality-scheduling/:group_id", h.OpenAIGateway.SaveQualityScheduling)
 
 		// 账号管理
 		registerAccountRoutes(admin, h, stepUpAuth)

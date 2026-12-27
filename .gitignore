@@ -138,6 +138,7 @@ docs/*
 !docs/admin-api-keys.md
 !docs/mcp.md
 !docs/COMPOSE_UPDATES.md
+!docs/QUALITY_SCHEDULING.md
 !docs/CANVAS_INTEGRATION.md
 !docs/seedance-user-api.md
 !docs/happywan-user-api.md

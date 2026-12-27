@@ -2217,7 +2217,7 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForImages(
 // zeroing out capacity. The retry re-runs the exact same selection with the
 // quarantine checks bypassed, so healthy proxies always win the first pass
 // and quarantined ones only serve when nothing else can.
-func (s *OpenAIGatewayService) selectAccountWithScheduler(
+func (s *OpenAIGatewayService) selectAccountWithSchedulerOriginal(
 	ctx context.Context,
 	groupID *int64,
 	previousResponseID string,
@@ -2427,6 +2427,9 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	guardianParentAccountID := int64(0)
 	if strings.TrimSpace(previousResponseID) == "" {
 		guardianParentAccountID = s.resolveOpenAIGuardianParentAccountID(ctx, groupID)
+		if target := qualityOnlyAccount(ctx); target != 0 && target != guardianParentAccountID {
+			guardianParentAccountID = 0
+		}
 	}
 	scheduler := s.getOpenAIAccountScheduler(ctx)
 	if scheduler == nil {

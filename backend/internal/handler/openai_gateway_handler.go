@@ -805,6 +805,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			requestPlatform,
 		)
 		if err != nil {
+			if errors.Is(err, service.ErrQualityContinuationPaused) {
+				h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "quality_continuation_paused", "The previous response owner is temporarily paused. Retry later, or start a new response with the full conversation context.", streamStarted)
+				return
+			}
 			if failoverClientGone(c) {
 				reqLog.Info("openai.account_select_aborted_client_disconnected", zap.Error(err))
 				return
@@ -2914,7 +2918,20 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 	// 门只存在于调度栈的局部 ctx，必须经选号结果重放到本函数的 ctx 上。
 	ctx := service.ContextWithSelectionProfitGate(c.Request.Context(), selection)
 	account := selection.Account
+	qualityAllows := func(release func()) bool {
+		if h.gatewayService.QualityAllowsSelection(selection) {
+			return true
+		}
+		if release != nil {
+			release()
+		}
+		reqLog.Debug("openai.account_slot_quality_vetoed", zap.Int64("account_id", account.ID))
+		return false
+	}
 	if selection.Acquired {
+		if !qualityAllows(selection.ReleaseFunc) {
+			return nil, openAISlotAcquireProfitVetoed
+		}
 		latest, vetoed, reason := h.gatewayService.ProfitControlVetoLatest(ctx, account)
 		if vetoed {
 			if selection.ReleaseFunc != nil {
@@ -2952,6 +2969,9 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 		return nil, openAISlotAcquireFailed
 	}
 	if fastAcquired {
+		if !qualityAllows(fastReleaseFunc) {
+			return nil, openAISlotAcquireProfitVetoed
+		}
 		// 分组利润控制：快速抢槽成功后终检。选号与抢槽之间账号
 		// 倍率可能刷新，越线则释放槽位交由调用方排除重选，不绑定粘连。
 		latest, vetoed, reason := h.gatewayService.ProfitControlVetoLatest(ctx, account)
@@ -3008,6 +3028,9 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 
 	// Slot acquired: no longer waiting in queue.
 	releaseWait()
+	if !qualityAllows(accountReleaseFunc) {
+		return nil, openAISlotAcquireProfitVetoed
+	}
 	// 分组利润控制：WaitPlan 排队成功后终检。排队期间账号倍率
 	// 可能上调，越线则释放槽位交由调用方排除重选，不绑定粘连。
 	latest, vetoed, reason := h.gatewayService.ProfitControlVetoLatest(ctx, account)
@@ -3486,6 +3509,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			requestPlatform,
 		)
 		if err != nil {
+			if errors.Is(err, service.ErrQualityContinuationPaused) {
+				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, "Previous response owner paused; retry or start with full context")
+				return
+			}
 			reqLog.Warn("openai.websocket_account_select_failed",
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
@@ -3608,6 +3635,16 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			selection.Account = latest
 			accountReleaseFunc = fastReleaseFunc
 		}
+		if !h.gatewayService.QualityAllowsSelection(selection) {
+			if accountReleaseFunc != nil {
+				accountReleaseFunc()
+			}
+			if !recordOpenAIProfitVeto(failedAccountIDs, account.ID, &profitVetoCount) {
+				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, "no available account")
+				return
+			}
+			continue
+		}
 		// 准入完成：门并入连接 ctx，turn 级复核与 failover 重选共用。
 		ctx = admissionCtx
 		if wsDecision := checkSelectedAccountModeration(c, account.ID); wsDecision != nil && !wsDecision.AllowNextStage {
@@ -3704,6 +3741,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				if turn == 1 {
 					return nil
+				}
+				if !imageIntent && !h.gatewayService.QualityAllowsPinnedTurn(wsAttemptCtx, apiKey.GroupID, account.ID, gjson.GetBytes(payload, "previous_response_id").String(), requiredCapability) {
+					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "Group quality routing changed; reconnect to select a healthy account", nil)
 				}
 				if !gjson.ValidBytes(payload) {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", errors.New("invalid json"))

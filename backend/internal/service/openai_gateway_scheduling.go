@@ -1627,10 +1627,22 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
+	var accounts []Account
+	var err error
 	if openAICompositePoolActive(ctx) {
-		return s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+		accounts, err = s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+	} else {
+		accounts, err = s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
 	}
-	return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+	if target := qualityOnlyAccount(ctx); target > 0 && err == nil {
+		for i := range accounts {
+			if accounts[i].ID == target {
+				return accounts[i : i+1 : i+1], nil
+			}
+		}
+		return nil, nil
+	}
+	return accounts, err
 }
 
 // listSchedulableAccountsForCompositePool 逐候选 platform 读取既有单平台桶并把
