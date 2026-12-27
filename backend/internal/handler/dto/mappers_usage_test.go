@@ -258,6 +258,41 @@ func TestUsageLogFromService_PreservesMatchingUpstreamReasoningEffortForAdmin(t 
 	require.NoError(t, err)
 	require.Contains(t, string(adminJSON), `"upstream_reasoning_effort":"high"`)
 	require.NotContains(t, string(adminJSON), "upstream_response_reasoning_effort")
+
+	// Persistent mode: preserve the forwarded value for both unmapped and downgraded requests
+	persistent := "persistent"
+	samePersistent := UsageLogFromServiceAdmin(&service.UsageLog{
+		RequestID:                "req_persistent_same",
+		Model:                    "gpt-6.3-astra",
+		ReasoningEffort:          &persistent,
+		RequestedReasoningEffort: &persistent,
+	})
+	require.NotNil(t, samePersistent.ReasoningEffort)
+	require.Equal(t, "persistent", *samePersistent.ReasoningEffort)
+	require.NotNil(t, samePersistent.UpstreamReasoningEffort)
+	require.Equal(t, "persistent", *samePersistent.UpstreamReasoningEffort)
+
+	downgradedPersistent := UsageLogFromServiceAdmin(&service.UsageLog{
+		RequestID:                "req_persistent_capped",
+		Model:                    "gpt-6.3-astra",
+		ReasoningEffort:          &effort,
+		RequestedReasoningEffort: &persistent,
+	})
+	require.NotNil(t, downgradedPersistent.ReasoningEffort)
+	require.Equal(t, "persistent", *downgradedPersistent.ReasoningEffort)
+	require.NotNil(t, downgradedPersistent.UpstreamReasoningEffort)
+	require.Equal(t, "high", *downgradedPersistent.UpstreamReasoningEffort)
+
+	// Distinct non-ceiling values ("none" vs "persistent") must not collide as equal
+	none := "none"
+	distinctNonCeiling := UsageLogFromServiceAdmin(&service.UsageLog{
+		RequestID:                "req_none_vs_persistent",
+		Model:                    "gpt-6.3-astra",
+		ReasoningEffort:          &persistent,
+		RequestedReasoningEffort: &none,
+	})
+	require.NotNil(t, distinctNonCeiling.UpstreamReasoningEffort)
+	require.Equal(t, "persistent", *distinctNonCeiling.UpstreamReasoningEffort)
 }
 
 func TestUsageLogFromService_FallsBackToLegacyModelWhenRequestedModelMissing(t *testing.T) {

@@ -313,4 +313,46 @@ describe('usage reasoning effort page display', () => {
     expect(wrapper.get('[data-testid="reasoning-effort-cell"]').findAll('span').map((span) => span.text()).slice(-2))
       .toEqual(['usage.reportedReasoningEffortShort', '-'])
   })
+
+  it('displays Persistent reasoning effort and downgraded Persistent mapping', async () => {
+    userQuery.mockResolvedValue({
+      items: [{ ...userMappedLog, request_id: 'req-user-persistent', model: 'gpt-6.3-astra', reasoning_effort: 'persistent' }],
+      total: 1,
+      pages: 1,
+    })
+    const userWrapper = mount(UserUsageView, {
+      global: { stubs: sharedPageStubs },
+    })
+    await flushPromises()
+    expect(reasoningCellText(userWrapper)).toBe('Persistent')
+
+    adminList.mockResolvedValue({
+      items: [{ ...adminMappedLog, request_id: 'req-admin-persistent-capped', model: 'gpt-6.3-astra', reasoning_effort: 'persistent', upstream_reasoning_effort: 'high' }],
+      total: 1,
+      pages: 1,
+    })
+    const adminWrapper = mount(AdminUsageView, {
+      global: {
+        stubs: {
+          ...sharedPageStubs,
+          UsageFilters: adminFiltersStub,
+          UsageExportProgress: true,
+          UsageCleanupDialog: true,
+          UserBalanceHistoryModal: true,
+          UserTokenRanking: true,
+          OpsErrorLogTable: true,
+          OpsErrorDetailModal: true,
+        },
+      },
+    })
+    await flushPromises()
+    await adminWrapper.get('[data-testid="usage-column-settings"]').trigger('click')
+    await adminWrapper.get('[data-testid="usage-column-toggle-reasoning_effort"]').trigger('click')
+    await flushPromises()
+
+    const adminCell = reasoningCellText(adminWrapper)
+    expect(adminCell).toContain('Persistent')
+    expect(adminCell).toContain('High')
+    expect(adminCell).toContain('↳')
+  })
 })
