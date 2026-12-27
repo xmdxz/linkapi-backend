@@ -18,12 +18,15 @@ func qualityOnlyAccount(ctx context.Context) int64 {
 func qualityTextCapability(cap OpenAIEndpointCapability, image OpenAIImagesCapability) bool {
 	return image == "" && (cap == "" || cap == OpenAIEndpointCapabilityResponses || cap == OpenAIEndpointCapabilityChatCompletions)
 }
-func (q *qualityScheduling) schedulePlan(group int64) (QualityPolicy, map[int64]struct{}, []int64) {
+func (q *qualityScheduling) schedulePlan(group int64) (QualityPolicy, map[int64]struct{}, []int64, uint64) {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
+	if !q.master.Enabled {
+		return QualityPolicy{}, nil, nil, q.epoch
+	}
 	p := q.policies[group]
 	if p.Mode != "enforce" {
-		return p, nil, nil
+		return p, nil, nil, q.epoch
 	}
 	blocked := make(map[int64]struct{})
 	trial := make([]int64, 0)
@@ -36,7 +39,7 @@ func (q *qualityScheduling) schedulePlan(group int64) (QualityPolicy, map[int64]
 			trial = append(trial, id)
 		}
 	}
-	return p, blocked, trial
+	return p, blocked, trial, q.epoch
 }
 func qualityCopyExcluded(from map[int64]struct{}) map[int64]struct{} {
 	out := make(map[int64]struct{}, len(from))
@@ -48,6 +51,9 @@ func qualityCopyExcluded(from map[int64]struct{}) map[int64]struct{} {
 func (q *qualityScheduling) runtimeEvent(group, id int64, kind string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if !q.master.Enabled {
+		return
+	}
 	if len(q.lastEvent) >= 10000 {
 		clear(q.lastEvent)
 	}
@@ -64,7 +70,7 @@ func (q *qualityScheduling) takeTrial(p QualityPolicy, ids []int64, excluded map
 	defer q.mu.Unlock()
 	now := time.Now()
 	group := p.GroupID
-	if q.policies[group].Revision != p.Revision || now.Sub(q.trialAt[group]) < time.Duration(p.Rules.TrialSpacingSeconds)*time.Second {
+	if !q.master.Enabled || q.policies[group].Revision != p.Revision || now.Sub(q.trialAt[group]) < time.Duration(p.Rules.TrialSpacingSeconds)*time.Second {
 		return 0
 	}
 	// Round robin among trial candidates, so an unavailable first candidate can't starve the rest.
@@ -104,10 +110,11 @@ func (s *OpenAIGatewayService) QualityAllowsPinnedTurn(ctx context.Context, grou
 		return true
 	}
 	q.mu.RLock()
+	enabled := q.master.Enabled
 	p := q.policies[*group]
 	phase := q.states[QualityUsageKey{*group, account}].Phase
 	q.mu.RUnlock()
-	if p.Mode != "enforce" || (phase != "paused" && phase != "trial") {
+	if !enabled || p.Mode != "enforce" || (phase != "paused" && phase != "trial") {
 		return true
 	}
 	if p.Continuation == "preserve" && s.qualityPreviousOwner(ctx, *group, previous) == account {
@@ -129,24 +136,37 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 	if q == nil || groupID == nil || !qualityTextCapability(requiredCapability, requiredImageCapability) {
 		return pick(ctx, previousResponseID, sessionHash, excludedIDs)
 	}
-	p, blocked, trial := q.schedulePlan(*groupID)
-	var selection *AccountSelectionResult
-	var decision OpenAIAccountScheduleDecision
-	var err error
-	if p.Mode != "enforce" {
-		selection, decision, err = pick(ctx, previousResponseID, sessionHash, excludedIDs)
-	} else {
-		selection, decision, err = s.selectQualityAccount(ctx, q, p, blocked, trial, excludedIDs, previousResponseID, sessionHash, previousResponseCanMove,
-			requiredTransport == OpenAIUpstreamTransportAny || requiredTransport == OpenAIUpstreamTransportHTTPSSE, pick)
-	}
-	if selection != nil {
-		if selection.qualityAdmission == nil {
-			selection.qualityAdmission = &qualityAdmission{}
+	for {
+		p, blocked, trial, epoch := q.schedulePlan(*groupID)
+		var selection *AccountSelectionResult
+		var decision OpenAIAccountScheduleDecision
+		var err error
+		if p.Mode != "enforce" {
+			selection, decision, err = pick(ctx, previousResponseID, sessionHash, excludedIDs)
+		} else {
+			selection, decision, err = s.selectQualityAccount(ctx, q, p, blocked, trial, excludedIDs, previousResponseID, sessionHash, previousResponseCanMove,
+				requiredTransport == OpenAIUpstreamTransportAny || requiredTransport == OpenAIUpstreamTransportHTTPSSE, pick)
 		}
-		selection.qualityAdmission.group = *groupID
-		selection.qualityAdmission.verifiedPrevious = previousResponseID != "" && decision.StickyPreviousHit
+		q.mu.RLock()
+		changed := q.epoch != epoch
+		q.mu.RUnlock()
+		if changed && (p.Mode == "enforce" || qualityCapacity(err)) {
+			qualityRelease(selection)
+			if ctx.Err() != nil {
+				return nil, decision, ctx.Err()
+			}
+			continue
+		}
+		if selection != nil {
+			if selection.qualityAdmission == nil {
+				selection.qualityAdmission = &qualityAdmission{}
+			}
+			selection.qualityAdmission.group = *groupID
+			selection.qualityAdmission.epoch = epoch
+			selection.qualityAdmission.verifiedPrevious = previousResponseID != "" && decision.StickyPreviousHit
+		}
+		return selection, decision, err
 	}
-	return selection, decision, err
 }
 
 type qualityPicker func(context.Context, string, string, map[int64]struct{}) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error)
@@ -268,6 +288,7 @@ func (s *AccountSelectionResult) QualityTrial() bool {
 }
 
 type qualityAdmission struct {
+	epoch                   uint64
 	group                   int64
 	verifiedPrevious, trial bool
 }
@@ -282,9 +303,9 @@ func (s *OpenAIGatewayService) QualityAllowsSelection(selection *AccountSelectio
 	q.mu.RLock()
 	defer q.mu.RUnlock()
 	p := q.policies[admission.group]
-	if p.Mode != "enforce" {
+	if !q.master.Enabled || p.Mode != "enforce" {
 		return true
 	}
 	phase := q.states[QualityUsageKey{admission.group, selection.Account.ID}].Phase
-	return (phase != "paused" && phase != "trial") || (phase == "trial" && admission.trial) || (p.Continuation == "preserve" && admission.verifiedPrevious)
+	return (phase != "paused" && phase != "trial") || (phase == "trial" && admission.trial && admission.epoch == q.epoch) || (p.Continuation == "preserve" && admission.verifiedPrevious)
 }

@@ -9,6 +9,15 @@
         <button type="button" class="btn btn-secondary" :disabled="loading" @click="refresh()">{{ text.refresh }}</button>
       </header>
       <div v-if="error" role="alert" class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">{{ error }}</div>
+      <section v-if="typeof view?.enabled === 'boolean'" class="card flex flex-wrap items-center justify-between gap-4 border-l-4 px-4 py-4" :class="view.enabled ? 'border-l-emerald-500' : 'border-l-amber-500'" aria-labelledby="quality-master-title">
+        <div class="min-w-0 flex-1 basis-64">
+          <h2 id="quality-master-title" class="flex flex-wrap items-center gap-2 font-semibold text-gray-900 dark:text-gray-100">
+            {{ text.master }} <span class="rounded-full px-2 py-0.5 text-xs font-medium" :class="badge(view.enabled ? 'enforce' : 'off')">{{ view.enabled ? text.masterOn : text.masterOff }}</span>
+          </h2>
+          <p id="quality-master-help" class="mt-1 text-sm text-gray-600 dark:text-gray-300">{{ view.enabled ? text.masterOnHelp : text.masterOffHelp }}</p>
+        </div>
+        <button type="button" class="btn shrink-0" :class="view.enabled ? 'btn-secondary' : 'btn-primary'" :aria-checked="view.enabled" :aria-label="text.master" aria-describedby="quality-master-help" role="switch" :disabled="loading || saving || masterSaving" @click="saveMaster(!view.enabled)">{{ masterSaving ? text.saving : view.enabled ? text.disableMaster : text.enableMaster }}</button>
+      </section>
       <div class="card flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
         <span>{{ text.evaluated }} <strong class="ml-1 font-mono font-medium">{{ formatTime(view?.last_evaluation) }}</strong></span>
         <span v-if="view?.usage_unavailable" class="font-semibold text-amber-700 dark:text-amber-300">{{ text.usageDown }}</span>
@@ -135,16 +144,18 @@ interface Policy { group_id: number; revision: number; mode: Mode; continuation:
 interface AccountOption { id: number; name: string; multiplier: number }
 interface State { group_id: number; account_id: number; phase: string; reason: string; model?: string; samples: number; slow: number; cache_percent?: number; upstream: string; upstream_at: string }
 interface QualityEvent { group_id: number; account_id: number; at: string; kind: string; reason?: string }
-interface QualityView { policies: Policy[]; states: State[]; events: QualityEvent[]; defaults: Rules; upstream_configured: boolean; last_evaluation: string; usage_unavailable: boolean }
+interface QualityView { enabled?: boolean; policies: Policy[]; states: State[]; events: QualityEvent[]; defaults: Rules; upstream_configured: boolean; last_evaluation: string; usage_unavailable: boolean }
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.toLowerCase().startsWith('zh'))
 const text = computed(() => zh.value ? {
-  subtitle: '仅在指定分组调节低成本账号，不改变账号关联。优先使用本站记录，上游只帮助恢复。', refresh: '刷新状态', evaluated: '最近评估', usageDown: '本站统计暂不可用，保留原状态', upstreamOn: '上游参照已配置 · API Key 精确匹配', upstreamOff: '未配置上游参照 · 本站规则仍有效',
+  master: '全局质量调度', masterOn: '已启用', masterOff: '已关闭', enableMaster: '启用全局调度', disableMaster: '关闭全局调度', masterOnHelp: '各分组按已保存的模式运行；只有执行模式会改变调度。', masterOffHelp: '所有分组使用原调度。仍可保存阈值、监控账号及兜底顺序。', masterConfirm: '启用后，已保存为执行模式的分组将按质量规则调度。确定启用？', masterError: '未能切换全局质量调度，请刷新后重试。',
+  subtitle: '仅在指定分组调节低成本账号，不改变账号关联。优先使用本站记录，上游只帮助恢复。', refresh: '刷新状态', evaluated: '最近评估', usageDown: '本站统计暂不可用，保留原状态', upstreamOn: '上游状态网关已配置 · API Key 精确匹配', upstreamOff: '未配置上游参照 · 本站规则仍有效',
   groups: '分组', search: '搜索分组名称或 ID', configured: '只看已启用策略', loading: '正在加载…', empty: '没有匹配项', scope: '适用于本组 OpenAI 协议文本请求；关闭或观察不改变调度。', discard: '放弃修改', save: '保存规则', saving: '正在保存…', mode: '运行模式', continuation: '续链例外', preserve: '保留经确认的原账号续链', strict: '严格停选，包括续链',
   modeHelp: '执行模式对新请求和已有会话粘性一视同仁；不打断已经发往上游的请求。', continuationHelp: '仅验证过归属的 previous_response_id 可例外。普通会话粘性不例外。', useUpstream: '允许上游近 5 分钟 / 1 小时状态触发小流量试探', monitored: '纳入质量监控的账号', accountSearch: '搜索账号名称或 ID', fallbacks: '按顺序使用的兜底账号', fallbackHelp: '普通账号都无法调度时才使用；不会被质量规则摘除，仍受常规可用性检查。', addFallback: '选择兜底账号…',
   up: '提前使用顺序', down: '推后使用顺序', remove: '移除兜底', unbound: '这些已配置账号不再属于当前可选范围，请移除后保存：', thresholds: '首字、缓存与恢复阈值', status: '账号质量状态', account: '账号', state: '状态', samples: '慢首字 / 样本', cache: '缓存命中', upstream: '上游参照', noStatus: '未评估到本站样本，或本组未启用策略。', events: '近期调度事件', noEvents: '暂无事件。', leave: '放弃本组未保存的修改？', loadFailed: '加载质量调度失败，请检查测试后端版本和管理员权限。', saveFailed: '保存失败。请检查阈值、账号归属，或刷新以获取他人保存的规则。', missingAccounts: '观察和执行模式都需要监控账号；只有执行模式必须配置兜底账号。',
 } : {
-  subtitle: 'Adjust selected accounts per group without changing membership. Local usage drives decisions; upstream data helps recovery.', refresh: 'Refresh status', evaluated: 'Last evaluated', usageDown: 'Local usage unavailable; holding current decisions', upstreamOn: 'Upstream configured · exact API key matching', upstreamOff: 'No upstream reference · local rules still work',
+  master: 'Global quality scheduling', masterOn: 'Enabled', masterOff: 'Disabled', enableMaster: 'Enable scheduling', disableMaster: 'Disable scheduling', masterOnHelp: 'Groups use their saved modes. Only Enforce changes routing.', masterOffHelp: 'All groups use standard routing. You can still save thresholds, monitored accounts, and fallback order.', masterConfirm: 'Groups saved in Enforce mode will apply their quality policies. Enable scheduling?', masterError: 'Could not change global quality scheduling. Refresh and retry.',
+  subtitle: 'Adjust selected accounts per group without changing membership. Local usage drives decisions; upstream data helps recovery.', refresh: 'Refresh status', evaluated: 'Last evaluated', usageDown: 'Local usage unavailable; holding current decisions', upstreamOn: 'Upstream gateway configured · exact API key matching', upstreamOff: 'No upstream reference · local rules still work',
   groups: 'Groups', search: 'Search name or ID', configured: 'Active policies only', loading: 'Loading…', empty: 'No matches', scope: 'Applies to OpenAI-compatible text in this group. Off and Observe do not change routing.', discard: 'Discard changes', save: 'Save policy', saving: 'Saving…', mode: 'Mode', continuation: 'Continuation exception', preserve: 'Allow verified previous response owner', strict: 'Block even when continuing',
   modeHelp: 'Enforce applies to new and sticky sessions. An upstream request already in flight is not interrupted.', continuationHelp: 'Only a verified previous_response_id owner may be exempt. Session affinity alone never overrides the policy.', useUpstream: 'Allow upstream 5-minute / 1-hour signals to start a limited trial', monitored: 'Monitored accounts', accountSearch: 'Search account name or ID', fallbacks: 'Ordered fallbacks', fallbackHelp: 'Used only when ordinary candidates cannot route. Exempt from quality gating, not from standard eligibility checks.', addFallback: 'Choose a fallback…',
   up: 'Move fallback up', down: 'Move fallback down', remove: 'Remove fallback', unbound: 'Remove these no-longer-eligible accounts before saving:', thresholds: 'Latency, cache and recovery thresholds', status: 'Account health', account: 'Account', state: 'State', samples: 'Slow / measured', cache: 'Cache hit', upstream: 'Upstream', noStatus: 'No evaluated data or no active policy for this group.', events: 'Recent routing events', noEvents: 'No events yet.', leave: 'Discard unsaved changes for this group?', loadFailed: 'Could not load quality scheduling. Check the backend version and administrator access.', saveFailed: 'Could not save. Check thresholds and account membership, or refresh for a newer policy.', missingAccounts: 'Observe and Enforce require monitored accounts; only Enforce requires a fallback.',
@@ -163,7 +174,7 @@ const rules: {key: keyof Rules; zh: string; en: string; min: number; max: number
 ]
 const labels: Record<string, [string,string]> = {
   off: ['关闭', 'Off'], observe: ['观察', 'Observe'], enforce: ['执行', 'Enforce'], healthy: ['正常候选', 'Eligible'], paused: ['已停选', 'Paused'], trial: ['小流量试探', 'Trial'], slow: ['首字过慢', 'Slow first token'], cache: ['缓存下降', 'Low cache hit'],
-  matched: ['精确关联', 'Exact match'], unmatched: ['未唯一匹配', 'No unique match'], not_configured: ['未配置', 'Not configured'], unavailable: ['不可用 / 不适用', 'Unavailable / not applicable'], no_window: ['无匹配窗口', 'No matching window'],
+  matched: ['精确关联', 'Exact match'], unmatched: ['未找到对应渠道', 'No match'], ambiguous: ['多个渠道匹配', 'Ambiguous match'], unsupported: ['该来源未接入网关', 'Provider not configured'], not_configured: ['未配置', 'Not configured'], unavailable: ['不可用 / 不适用', 'Unavailable / not applicable'], no_window: ['无匹配窗口', 'No matching window'],
   config: ['保存策略', 'Policy saved'], trial_local: ['本站信号启动试探', 'Local trial triggered'], trial_upstream: ['上游信号启动试探', 'Upstream trial triggered'], trial_dispatch: ['选中试探账号', 'Trial account selected'], trial_timeout: ['试探样本不足，重新停选', 'Trial timed out'], restored: ['恢复调度', 'Routing restored'], continuation: ['续链例外', 'Continuation exception'], continuation_paused: ['续链已阻止', 'Continuation blocked'], fallback: ['使用兜底', 'Fallback selected'],
 }
 function label(key: string) { return labels[key]?.[zh.value ? 0 : 1] ?? (key || '—') }
@@ -177,7 +188,7 @@ const view = ref<QualityView>()
 const groups = ref<AdminGroup[]>([]), accounts = ref<AccountOption[]>([])
 const active = ref(0), addId = ref(0), search = ref(''), accountSearch = ref(''), configuredOnly = ref(false)
 const draft = ref<Policy>(), baseline = ref(''), error = ref('')
-const loading = ref(false), accountLoading = ref(false), accountsLoaded = ref(false), saving = ref(false)
+const loading = ref(false), accountLoading = ref(false), accountsLoaded = ref(false), saving = ref(false), masterSaving = ref(false)
 const dirty = computed(() => JSON.stringify(draft.value) !== baseline.value)
 const policies = computed(() => new Map(view.value?.policies.map(p => [p.group_id, p])))
 const mode = (id: number) => policies.value.get(id)?.mode ?? 'off'
@@ -214,7 +225,7 @@ function selectGroup(id: number) {
   active.value = id; accountSearch.value = ''; error.value = ''; reset(); void loadAccounts(id)
 }
 async function refresh(background = false) {
-  if (loading.value || saving.value) return
+  if (loading.value || saving.value || masterSaving.value) return
   loading.value = true
   if (!background) error.value = ''
   try {
@@ -231,8 +242,17 @@ async function refresh(background = false) {
 function addFallback() { if (draft.value && addId.value > 0) draft.value.fallback_ids.push(addId.value); addId.value = 0 }
 function removeAccount(id: number) { if (draft.value) { draft.value.account_ids = draft.value.account_ids.filter(i => i !== id); draft.value.fallback_ids = draft.value.fallback_ids.filter(i => i !== id) } }
 function move(idx: number, offset: number) { const ids = draft.value?.fallback_ids; if (!ids || idx + offset < 0 || idx + offset >= ids.length) return; [ids[idx], ids[idx + offset]] = [ids[idx + offset], ids[idx]] }
+async function saveMaster(enabled: boolean) {
+  if (masterSaving.value || saving.value || loading.value || (enabled && !window.confirm(text.value.masterConfirm))) return
+  masterSaving.value = true; error.value = ''
+  try {
+    const { data } = await apiClient.put<QualityView>('/admin/quality-scheduling/master', { enabled })
+    view.value = data
+  } catch { error.value = text.value.masterError }
+  finally { masterSaving.value = false }
+}
 async function save() {
-  if (!draft.value || !view.value || saving.value) return
+  if (!draft.value || !view.value || saving.value || masterSaving.value) return
   if (unbound.value.length) { error.value = text.value.unbound; return }
   if ((draft.value.mode !== 'off' && !draft.value.account_ids.length) || (draft.value.mode === 'enforce' && !draft.value.fallback_ids.length)) { error.value = text.value.missingAccounts; return }
   saving.value = true; error.value = ''

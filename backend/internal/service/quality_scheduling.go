@@ -13,6 +13,7 @@ import (
 )
 
 const qualityConfigKey = "group_quality_scheduling_v1"
+const qualityMasterKey = "group_quality_scheduling_master_v1"
 const qualityStateKey = "group_quality_scheduling_state_v1"
 const qualityWindow = 5 * time.Minute
 
@@ -88,7 +89,13 @@ type QualityEvent struct {
 	Reason    string    `json:"reason,omitempty"`
 }
 
+type qualityMaster struct {
+	Enabled bool      `json:"enabled"`
+	Since   time.Time `json:"since"`
+}
+
 type QualityView struct {
+	Enabled            bool            `json:"enabled"`
 	Policies           []QualityPolicy `json:"policies"`
 	States             []QualityState  `json:"states"`
 	Events             []QualityEvent  `json:"events"`
@@ -104,8 +111,12 @@ type qualityScheduling struct {
 	repo             SettingRepository
 	accounts         AccountRepository
 	usage            qualityUsageReader
-	sourceFile       string
-	source           qualitySourceClient
+	source           *qualitySourceClient
+	master           qualityMaster
+	epoch            uint64
+	enabledContext   context.Context
+	disable          context.CancelFunc
+	wake             chan struct{}
 	policies         map[int64]QualityPolicy
 	states           map[QualityUsageKey]QualityState
 	events           []QualityEvent
@@ -125,7 +136,7 @@ func newQualityScheduling(settings *SettingService, accounts AccountRepository, 
 		return nil
 	}
 	reader, _ := usage.(qualityUsageReader)
-	return &qualityScheduling{repo: settings.settingRepo, accounts: accounts, usage: reader, sourceFile: os.Getenv("QUALITY_SCHEDULING_PELICAN_CONFIG"), source: newQualitySourceClient(), policies: make(map[int64]QualityPolicy), states: make(map[QualityUsageKey]QualityState), trialAt: make(map[int64]time.Time), lastEvent: make(map[string]time.Time), lastTrial: make(map[int64]int64)}
+	return &qualityScheduling{repo: settings.settingRepo, accounts: accounts, usage: reader, source: newQualitySourceClient(os.Getenv("QUALITY_SCHEDULING_GATEWAY_SOCKET"), os.Getenv("QUALITY_SCHEDULING_GATEWAY_TOKEN_FILE")), wake: make(chan struct{}, 1), policies: make(map[int64]QualityPolicy), states: make(map[QualityUsageKey]QualityState), trialAt: make(map[int64]time.Time), lastEvent: make(map[string]time.Time), lastTrial: make(map[int64]int64)}
 }
 
 func (s *OpenAIGatewayService) StartQualityScheduling() {
@@ -163,6 +174,7 @@ func (q *qualityScheduling) start() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+			case <-q.wake:
 			}
 		}
 	}()
@@ -183,13 +195,19 @@ func (q *qualityScheduling) load(ctx context.Context) error {
 	defer q.editMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	stored, err := q.repo.GetMultiple(ctx, []string{qualityConfigKey, qualityStateKey})
+	stored, err := q.repo.GetMultiple(ctx, []string{qualityConfigKey, qualityStateKey, qualityMasterKey})
 	if err != nil {
 		return err
 	}
 	var policies map[int64]QualityPolicy
 	if raw := stored[qualityConfigKey]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &policies); err != nil {
+			return err
+		}
+	}
+	var master qualityMaster
+	if raw := stored[qualityMasterKey]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &master); err != nil {
 			return err
 		}
 	}
@@ -200,6 +218,10 @@ func (q *qualityScheduling) load(ctx context.Context) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.savedSnapshot = stored[qualityStateKey]
+	q.master = master
+	if master.Enabled {
+		q.enabledContext, q.disable = context.WithCancel(context.Background())
+	}
 	for id, p := range policies {
 		if p.GroupID == id && p.Rules.valid() {
 			q.policies[id] = p
@@ -207,7 +229,7 @@ func (q *qualityScheduling) load(ctx context.Context) error {
 	}
 	for _, s := range states {
 		p, ok := q.policies[s.GroupID]
-		if ok && p.Revision == s.Revision && (s.Phase == "paused" || s.Phase == "trial") {
+		if master.Enabled && ok && p.Revision == s.Revision && (s.Phase == "paused" || s.Phase == "trial") {
 			// Re-check the recovery signal after a restart; never immediately serve trial traffic.
 			s.Phase = "paused"
 			q.states[QualityUsageKey{s.GroupID, s.AccountID}] = s
@@ -225,7 +247,8 @@ func (s *OpenAIGatewayService) QualitySchedulingView() QualityView {
 	}
 	q.mu.RLock()
 	defer q.mu.RUnlock()
-	v.UpstreamConfigured = q.sourceFile != ""
+	v.Enabled = q.master.Enabled
+	v.UpstreamConfigured = q.source != nil
 	v.LastEvaluation = q.lastRun
 	v.UsageUnavailable = q.usageUnavailable
 	for _, p := range q.policies {
@@ -244,6 +267,60 @@ func (s *OpenAIGatewayService) QualitySchedulingView() QualityView {
 		return a.AccountID < b.AccountID
 	})
 	return v
+}
+
+// SaveQualityMaster stops routing and collection together without changing any group policy.
+func (s *OpenAIGatewayService) SaveQualityMaster(ctx context.Context, enabled bool) error {
+	q := s.qualityScheduling
+	if q == nil {
+		return infraerrors.ServiceUnavailable("QUALITY_NOT_READY", "Quality settings are still loading")
+	}
+	q.editMu.Lock()
+	defer q.editMu.Unlock()
+	q.mu.RLock()
+	ready, current := q.ready, q.master.Enabled
+	q.mu.RUnlock()
+	if !ready {
+		return infraerrors.ServiceUnavailable("QUALITY_NOT_READY", "Quality settings are still loading")
+	}
+	if enabled == current {
+		return nil
+	}
+	master := qualityMaster{Enabled: enabled, Since: time.Now()}
+	raw, err := json.Marshal(master)
+	if err != nil {
+		return err
+	}
+	const empty = "[]"
+	if err = q.repo.SetMultiple(ctx, map[string]string{qualityMasterKey: string(raw), qualityStateKey: empty}); err != nil {
+		return err
+	}
+	q.mu.Lock()
+	if q.disable != nil {
+		q.disable()
+	}
+	q.enabledContext, q.disable = nil, nil
+	q.master = master
+	q.epoch++
+	clear(q.states)
+	clear(q.trialAt)
+	clear(q.lastTrial)
+	clear(q.lastEvent)
+	q.savedSnapshot, q.lastRun, q.usageUnavailable = empty, time.Time{}, false
+	reason := "off"
+	if enabled {
+		reason = "on"
+		q.enabledContext, q.disable = context.WithCancel(context.Background())
+	}
+	q.addEventLocked(QualityEvent{At: master.Since, Kind: "master", Reason: reason})
+	q.mu.Unlock()
+	if enabled {
+		select {
+		case q.wake <- struct{}{}:
+		default:
+		}
+	}
+	return nil
 }
 
 func (s *OpenAIGatewayService) SaveQualityPolicy(ctx context.Context, groupID int64, p QualityPolicy) (QualityPolicy, error) {

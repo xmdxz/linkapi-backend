@@ -3,14 +3,17 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,67 +92,167 @@ func TestQualityCacheAndUpstreamHysteresis(t *testing.T) {
 	}
 }
 
-func TestQualitySourceOnlyExactUniqueKeyAndFreshWindows(t *testing.T) {
+func TestQualityGatewayUsesUnixSocketAndOnlyFingerprints(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	keys := map[string]string{"1": "abcd-1111-zzzz", "2": "abcd-2222-zzzz", "3": "abcd-3333-zzzz", "4": "abcd-3333-zzzz", "5": "efgh-4444-rrrr"}
-	groups := map[string]string{"1": "shared-alpha", "2": "shared-beta", "3": "ambiguous", "4": "another", "5": "auto"}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/token/":
-			if r.Header.Get("Authorization") != "Bearer fixture-token" {
-				w.WriteHeader(401)
-				return
-			}
-			items := []qualityToken{}
-			for _, id := range []string{"1", "2", "3", "4", "5"} {
-				n := int64(id[0] - '0')
-				items = append(items, qualityToken{ID: n, Key: qualityMask(keys[id]), Group: groups[id], Status: 1})
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"total": len(items), "items": items}})
-		case "/api/token/batch/keys":
-			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer fixture-token" {
-				w.WriteHeader(401)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"keys": keys}})
-		case "/status/data.json":
-			if r.Header.Get("Authorization") != "" {
-				w.WriteHeader(400)
-				return
-			}
-			val := 99.
-			ttft := 1200.
-			ms := []qualitySourceMetrics{{Name: "shared-alpha", TTFT: &ttft, Cache: &val, Success: &val}}
-			_ = json.NewEncoder(w).Encode(qualitySourceData{Version: 3, qualitySourceWindow: qualitySourceWindow{End: now.Unix(), Seconds: 300, Groups: ms}, Hour: qualitySourceWindow{End: now.Unix(), Seconds: 3600, Groups: ms}})
-		default:
-			w.WriteHeader(404)
+	socketDir, err := os.MkdirTemp("", "quality-v1-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socket := filepath.Join(socketDir, "g.sock")
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	const secret = "test-gateway-secret-adequate-length"
+	const key = "sk-test-complete-secret-1496"
+	secretFile := filepath.Join(socketDir, "token")
+	require.NoError(t, os.WriteFile(secretFile, []byte(secret), 0600))
+	latency, high := 1200., 99.
+	mode := atomic.Int32{}
+	testServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/internal/v1/channel-health/batch", r.URL.Path)
+		assert.Equal(t, "Bearer "+secret, r.Header.Get("Authorization"))
+		b, e := io.ReadAll(r.Body)
+		assert.NoError(t, e)
+		assert.NotContains(t, string(b), key)
+		var req qualityGatewayQuery
+		if !assert.NoError(t, json.Unmarshal(b, &req)) || !assert.Len(t, req.Accounts, 2) {
+			w.WriteHeader(400)
+			return
 		}
-	}))
-	defer server.Close()
-	qc := qualitySourceClient{http: server.Client()}
-	cfile := filepath.Join(t.TempDir(), "config.json")
-	secret := filepath.Join(filepath.Dir(cfile), "secret.json")
-	var cfg qualitySourceConfig
-	cfg.Source = server.URL + "/status/iq/"
-	cfg.Dynamic.ConsoleOrigin = server.URL
-	cfg.Dynamic.AccountOrigins = []string{server.URL}
-	cfg.Dynamic.SecretsFile = "secret.json"
-	b, _ := json.Marshal(cfg)
-	require.NoError(t, os.WriteFile(cfile, b, 0600))
-	require.NoError(t, os.WriteFile(secret, []byte(`{"consoleToken":"fixture-token"}`), 0600))
-	makeAccount := func(id int64, key, base string) *Account {
-		return &Account{ID: id, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": key, "base_url": base}}
+		assert.Equal(t, 1, req.Version)
+		assert.Equal(t, qualityGatewayAccount{Ref: "11", Origin: "https://fixture.invalid", Fingerprint: qualityGatewayDigest(secret, "key", key), SuffixHint: qualityGatewayDigest(secret, "suffix", "1496")}, req.Accounts[0])
+		if mode.Load() == 2 {
+			http.Redirect(w, r, "https://example.invalid/never-follow", http.StatusTemporaryRedirect)
+			return
+		}
+		matched := qualityGatewayRow{Ref: "11", Status: "matched", Channel: strings.Repeat("a", 64), Recent: &qualityGatewayWindow{End: now.Unix(), qualitySourceMetrics: qualitySourceMetrics{TTFT: &latency, Success: &high, Cache: &high}}, Hour: &qualityGatewayWindow{End: now.Unix(), qualitySourceMetrics: qualitySourceMetrics{Success: &high}}}
+		second := qualityGatewayRow{Ref: "12", Status: "ambiguous"}
+		if mode.Load() == 1 {
+			second.Ref = matched.Ref
+		}
+		_ = json.NewEncoder(w).Encode(qualityGatewayReply{Version: 1, Accounts: []qualityGatewayRow{second, matched}})
+	})}
+	t.Cleanup(func() { _ = testServer.Close() })
+	go func() { _ = testServer.Serve(listener) }()
+	accts := []*Account{
+		{ID: 11, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": key, "base_url": "https://Fixture.Invalid:443/private/v1"}},
+		{ID: 12, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "different-1496", "base_url": "https://fixture.invalid"}},
+		{ID: 13, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": key, "base_url": "https://user:pass@fixture.invalid/v1"}},
 	}
-	accts := []*Account{makeAccount(11, " sk-"+keys["1"]+" ", server.URL+"/v1"), makeAccount(12, keys["2"], server.URL), makeAccount(13, keys["3"], server.URL), makeAccount(14, keys["5"], server.URL), makeAccount(15, keys["1"], "https://unrelated.example/v1"), makeAccount(16, "abcd-9999-zzzz", server.URL)}
-	got := qc.signals(context.Background(), cfile, accts, now)
+	qc := newQualitySourceClient(socket, secretFile)
+	got := qc.signals(context.Background(), accts, now)
 	require.True(t, got[11].good(defaultQualityRules(), true))
-	require.Equal(t, "no_window", got[12].status)
-	require.Equal(t, "unmatched", got[13].status)
-	require.Equal(t, "unmatched", got[14].status)
-	require.NotContains(t, got, int64(15))
-	require.Equal(t, "unmatched", got[16].status)
-	got = qc.signals(context.Background(), cfile, accts, now.Add(4*time.Minute))
-	require.Equal(t, "unavailable", got[11].status)
+	require.Equal(t, "ambiguous", got[12].status)
+	require.NotContains(t, got, int64(13))
+	require.Equal(t, "unavailable", qc.signals(context.Background(), accts, now.Add(4*time.Minute))[11].status)
+	mode.Store(1)
+	require.Equal(t, "unavailable", qc.signals(context.Background(), accts, now)[11].status, "duplicate references invalidate the entire reply")
+	mode.Store(2)
+	require.Equal(t, "unavailable", qc.signals(context.Background(), accts, now)[11].status)
+}
+
+type qualityMemorySettings struct{ adminComplianceRepoStub }
+
+func (r *qualityMemorySettings) SetMultiple(ctx context.Context, values map[string]string) error {
+	for k, v := range values {
+		if e := r.Set(ctx, k, v); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func (r *qualityMemorySettings) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	m := make(map[string]string)
+	for _, k := range keys {
+		m[k] = r.values[k]
+	}
+	return m, nil
+}
+
+type qualityReaderFunc func(context.Context, []QualityUsageKey, time.Time) (map[QualityUsageKey][]QualityUsageSample, error)
+
+func (f qualityReaderFunc) ReadQualityUsage(ctx context.Context, k []QualityUsageKey, since time.Time) (map[QualityUsageKey][]QualityUsageSample, error) {
+	return f(ctx, k, since)
+}
+
+func TestQualityMasterDefaultsOffAndRestoresStandardEligibility(t *testing.T) {
+	ctx := context.Background()
+	group := int64(100)
+	key := QualityUsageKey{GroupID: group, AccountID: 1}
+	repo := &qualityMemorySettings{}
+	accounts := stubOpenAIAccountRepo{accounts: []Account{compositePoolTestAccount(1, PlatformOpenAI, group, 0, nil), compositePoolTestAccount(2, PlatformOpenAI, group, 1, nil)}}
+	reset := func() *OpenAIGatewayService {
+		svc := &OpenAIGatewayService{qualityScheduling: newQualityScheduling(&SettingService{settingRepo: repo}, accounts, nil)}
+		require.NoError(t, svc.qualityScheduling.load(ctx))
+		return svc
+	}
+	svc := reset()
+	p := QualityPolicy{Mode: "enforce", Continuation: "strict", Accounts: []int64{1}, Fallbacks: []int64{2}, Rules: defaultQualityRules()}
+	p, err := svc.SaveQualityPolicy(ctx, group, p)
+	require.NoError(t, err)
+	require.NoError(t, repo.Set(ctx, qualityStateKey, qualitySnapshot(map[QualityUsageKey]QualityState{key: {GroupID: group, AccountID: 1, Revision: p.Revision, Phase: "paused"}})))
+	svc = reset()
+	q := svc.qualityScheduling
+	selected := &AccountSelectionResult{Account: &Account{ID: 1}, qualityAdmission: &qualityAdmission{group: group}}
+	require.False(t, svc.QualitySchedulingView().Enabled)
+	require.Empty(t, svc.QualitySchedulingView().States, "upgrading from a build without a master switch must not enable an old policy")
+	plan, _, _, _ := q.schedulePlan(group)
+	require.Empty(t, plan.Fallbacks)
+	q.usage = qualityReaderFunc(func(context.Context, []QualityUsageKey, time.Time) (map[QualityUsageKey][]QualityUsageSample, error) {
+		t.Error("read usage while disabled")
+		return nil, nil
+	})
+	q.evaluate(ctx)
+	require.NoError(t, svc.SaveQualityMaster(ctx, true))
+	q.states[key] = QualityState{GroupID: group, AccountID: 1, Revision: p.Revision, Phase: "paused"}
+	require.False(t, svc.QualityAllowsPinnedTurn(ctx, &group, 1, "resp_old", OpenAIEndpointCapabilityResponses))
+	require.False(t, svc.QualityAllowsSelection(selected))
+	require.NoError(t, svc.SaveQualityMaster(ctx, false))
+	require.True(t, svc.QualityAllowsPinnedTurn(ctx, &group, 1, "resp_old", OpenAIEndpointCapabilityResponses))
+	require.True(t, svc.QualityAllowsSelection(selected))
+	v := reset().QualitySchedulingView()
+	require.False(t, v.Enabled)
+	require.Empty(t, v.States)
+	require.Equal(t, p, v.Policies[0])
+	require.NoError(t, svc.SaveQualityMaster(ctx, true))
+	require.True(t, reset().QualitySchedulingView().Enabled)
+	require.Empty(t, q.states, "no stale pause on re-enable")
+}
+
+func TestQualityMasterCancelsAndDiscardsOldEvaluation(t *testing.T) {
+	ctx := context.Background()
+	repo := &qualityMemorySettings{}
+	svc := &OpenAIGatewayService{qualityScheduling: newQualityScheduling(&SettingService{settingRepo: repo}, nil, nil)}
+	q := svc.qualityScheduling
+	require.NoError(t, q.load(ctx))
+	q.policies[1] = QualityPolicy{GroupID: 1, Mode: "enforce", Revision: 1, Accounts: []int64{4}, Rules: defaultQualityRules()}
+	entered := make(chan time.Time, 1)
+	cancelled := make(chan struct{})
+	release, done := make(chan struct{}), make(chan struct{})
+	q.usage = qualityReaderFunc(func(call context.Context, _ []QualityUsageKey, since time.Time) (map[QualityUsageKey][]QualityUsageSample, error) {
+		entered <- since
+		<-call.Done()
+		close(cancelled)
+		<-release
+		return map[QualityUsageKey][]QualityUsageSample{{1, 4}: qualityTestRows(time.Now(), 10, 45000, 4500)}, nil
+	})
+	require.NoError(t, svc.SaveQualityMaster(ctx, true))
+	go func() { defer close(done); q.evaluate(ctx) }()
+	select {
+	case since := <-entered:
+		require.WithinDuration(t, time.Now(), since, time.Second)
+	case <-time.After(5 * time.Second):
+		t.Fatal("evaluation did not start")
+	}
+	require.NoError(t, svc.SaveQualityMaster(ctx, false))
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("evaluation did not stop")
+	}
+	require.NoError(t, svc.SaveQualityMaster(ctx, true))
+	close(release)
+	<-done
+	require.Empty(t, svc.QualitySchedulingView().States)
+	require.Equal(t, "[]", repo.values[qualityStateKey])
 }
 
 func TestQualityObserveDoesNotRequireFallback(t *testing.T) {
@@ -190,7 +293,7 @@ func TestQualitySchedulerOverridesStickyAndKeepsOrderedFallbacks(t *testing.T) {
 			if advanced {
 				svc = newCompositePoolAdvancedTestService(t, accounts, cache)
 			}
-			q := &qualityScheduling{policies: map[int64]QualityPolicy{}, states: map[QualityUsageKey]QualityState{}, lastEvent: map[string]time.Time{}}
+			q := &qualityScheduling{master: qualityMaster{Enabled: true}, policies: map[int64]QualityPolicy{}, states: map[QualityUsageKey]QualityState{}, lastEvent: map[string]time.Time{}}
 			svc.qualityScheduling = q
 			p := QualityPolicy{GroupID: group, Mode: "observe", Continuation: "strict", Accounts: []int64{1}, Fallbacks: []int64{3, 4}, Rules: defaultQualityRules()}
 			q.policies[group] = p
@@ -254,12 +357,4 @@ func TestQualitySchedulerOverridesStickyAndKeepsOrderedFallbacks(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestQualityCanonicalKeyKeepsMaskedCollisionDistinct(t *testing.T) {
-	a, b := "abcd-1234-qrst", "abcd-5678-qrst"
-	require.Equal(t, qualityMask(a), qualityMask(b))
-	require.NotEqual(t, qualityCanonical(a), qualityCanonical(b))
-	require.Equal(t, a, qualityCanonical(" sk-"+a+" "))
-	require.True(t, strings.Contains(qualityMask(a), "*"))
 }

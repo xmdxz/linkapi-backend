@@ -4,6 +4,8 @@
 
 ## 配置与切换
 
+页面顶部的「全局质量调度」默认关闭，包括从无总开关的旧版升级时。关闭后，所有分组立即走原调度，新会话、粘性续接、WebSocket 后续轮次、兜底及试探都不应用质量策略；尚未完成的评估被取消，不再采集用量或请求上游状态。已经发往上游的请求不会被打断。分组配置保留并可编辑；清除运行时暂停和试探状态，再开启时只用启用后的本站样本重新评估。全局开关和分组策略仅限完整管理员；通过 `GET /api/v1/admin/quality-scheduling` 获取 `enabled`，通过 `PUT /api/v1/admin/quality-scheduling/master` 保存 `{"enabled":true}` 或 `{"enabled":false}`。
+
 1. 选择分组。将需要自动停选和恢复的低成本账号加入「监控账号」，将不参加质量摘除的账号加入「兜底账号」，从先用到后用排序。两张列表不能重叠。策略只引用该组中已有的账号，不要求各组使用同一套配置。
 2. 先选「观察」。这是影子评估，只记录候选账号的暂停/恢复信号，不会改变选路，也不会主动发送试探请求；因此没有实际试探样本时，试探仍可超时。观察模式不要求配置兜底。在确认阈值与样本量适合本组后，切到「执行」。执行模式要求同时配置监控和兜底账号。
 3. 暂停在本组拦截新会话和已存在的普通粘性；已经发到上游的请求不会被中断。已打开的 WebSocket 在下一轮请求时重新检查，需切换时会要求客户端重连。无正常可选账号时才按顺序尝试兜底；质量策略不会停选兜底，但手动停调度、模型限制、配额和其他正常资格检查仍有效。全部都不符合时不强行透传。
@@ -17,23 +19,19 @@
 
 ## 上游精确关联（可选）
 
-沿用独立 Pelican/智商检测的配置格式。对应公开站的状态窗口可匿名读取，账号关联则需要控制台凭据来读取其 token 列表，并对候选记录读取完整 token。先用掩码缩小候选，再将本站保存的**完整账号 API Key**与候选 Key 作唯一匹配；不使用本站账号显示名、倍率、模型名或脱敏 Key 确认归属。`auto`、`default`、停用、无法匹配和重复匹配都不会被当成可靠渠道。只有允许来源的 HTTPS API Key 账号参与匹配，控制台令牌不发送到公开状态地址，请求不跟随重定向。
+上游协议由独立 Pelican（智商检测）服务适配。LinkAPI 不请求公开状态页面、控制台令牌列表或 Key 揭示接口，也不持有上游面板令牌。旧 `QUALITY_SCHEDULING_PELICAN_CONFIG` 配置不再读取。容器只需两个环境变量：
 
-通过应用运行环境设置 `QUALITY_SCHEDULING_PELICAN_CONFIG` 指向容器内的只读挂载文件。配置示例（地址替换为实际智商检测中的配置）：
-
-```json
-{
-  "source": "https://status.example.com/iq/",
-  "dynamic": {
-    "consoleOrigin": "https://api.example.com",
-    "accountOrigins": ["https://api.example.com"],
-    "secretsFile": "pelican-console.private.json"
-  }
-}
+```text
+QUALITY_SCHEDULING_GATEWAY_SOCKET=/run/linkapi-channel-health/health.sock
+QUALITY_SCHEDULING_GATEWAY_TOKEN_FILE=/run/linkapi-channel-health/token
 ```
 
-`secretsFile` 可以是相对配置文件的路径。只在该文件保留 `consoleToken` 字段；不要复制独立服务的数据库密码等其他私密配置。应设置为仅应用进程可读，不将凭据填入管理页面、Git、日志或 nginx 静态目录。管理页面只配置该组是否参考此信号，并显示关联结果；上游 5 分钟状态需持续达到恢复条件，近 1 小时用来核对成功率。仅挂载文件不会主动开启任何分组策略。
+通过只读挂载接入**专用于健康网关**的目录，不复用更新代理目录，不单独挂载 socket 文件（进程重启后 socket inode 会变）。目录由服务账号所有，组设置为仅负责 LinkAPI 接入的组，权限 `2750`；由服务创建权限 `0660` 的 socket。共享随机令牌文件应由服务账号可读、LinkAPI 组可读（例如 `0640`），不可被其他用户读取。两个进程使用同一个至少 32 字符的高熵令牌文件；不把凭据写进 Compose、命令参数、日志、Git 或管理页面。部署参考独立服务的 `services/pelican/README.md`，不应为此增加 Nginx 路由。
+
+协议为 Unix socket 上的 `POST /internal/v1/channel-health/batch`，Bearer 鉴权，`application/json`，请求和响应带 `version: 1`。请求每批至多 100 个 `accounts`，包含 `account_ref`（十进制字符串，仅用于关联响应）、`origin`（账号的标准化 HTTPS origin，不含路径）、`key_fingerprint` 及可选 `suffix_hint`。指纹为以共享令牌为密钥的 HMAC-SHA-256，小写十六进制；消息分别是 `channel-health-v1\0key\0<完整 API Key>`（仅去除首尾空白）以及 `channel-health-v1\0suffix\0<最后 4 个 ASCII 字节>`（`\0` 表示实际 NUL 字节）。提示仅用于筛查候选，**不能**确认匹配。厂商特有的 Key 前缀、面板鉴权和字段换算在服务适配器内处理。
+
+每个请求引用对应一条响应记录。匹配时返回 `status: matched`、不透明 64 位十六进制 `channel_ref`、`recent`（5 分钟）与 `hour`（1 小时）。两个窗口统一返回真实窗口结束时间 `as_of`（Unix 秒）、`sample_count`（次数）、`first_token_ms`（平均首字毫秒）、`cache_hit_percent`（按输入 Token 的缓存命中百分比）、`success_percent`（成功百分比）。缺失或不可比字段为 `null`，不以 0 填充；真实 0 样本不会作为恢复依据。其他状态为 `unmatched`、`ambiguous`、`no_window`、`unsupported`、`unavailable`；过期状态、缺窗口、服务失联、未唯一匹配均不产生可靠信号。LinkAPI 会再次核对窗口时间，并在账号 Key、来源或渠道变化时重算健康持续时间。恢复阶段仍用本站试探验证。
 
 ## 发布与回退
 
-先升级后端，再发布同批独立控制台产物；内嵌前端随镜像发布。两套入口使用相同管理员权限和 API。新分组不配置即保持原行为。单组紧急回退优先切「关闭」（立即回到原调度，清除该组暂停状态）；若回退后端镜像，同时回退独立前端避免保留无对应 API 的菜单。新增状态通过既有 settings 表保存，没有新增数据库迁移。
+先升级独立检测服务并确认私有网关就绪，再升级后端并发布同批独立控制台产物；内嵌前端随镜像发布。网关未配置时可以只运行本站规则。确认管理员入口和双前端一致性后，在明确需要时打开总开关，先观察再执行。全局紧急回退优先关闭总开关，保留所有分组规则；单组回退可切该组为「关闭」。若回退到没有总开关的旧质量调度版本，回退前应把执行组改为「关闭」（旧版不识别总开关），并同步回退独立前端。新增开关和状态沿用 settings 表，无新增数据库迁移。

@@ -17,6 +17,26 @@ func (h *OpenAIGatewayHandler) GetQualityScheduling(c *gin.Context) {
 	}
 	response.Success(c, h.gatewayService.QualitySchedulingView())
 }
+func (h *OpenAIGatewayHandler) SaveQualitySchedulingMaster(c *gin.Context) {
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		response.Error(c, http.StatusForbidden, "Full administrator required")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	var req struct {
+		Enabled *bool `json:"enabled" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
+		response.BadRequest(c, "Invalid quality master setting")
+		return
+	}
+	if err := h.gatewayService.SaveQualityMaster(c.Request.Context(), *req.Enabled); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, h.gatewayService.QualitySchedulingView())
+}
+
 func (h *OpenAIGatewayHandler) SaveQualityScheduling(c *gin.Context) {
 	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
 		response.Error(c, http.StatusForbidden, "Full administrator required")

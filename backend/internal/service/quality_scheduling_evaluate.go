@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 )
@@ -172,6 +173,11 @@ func (q *qualityScheduling) evaluate(parent context.Context) {
 	defer cancel()
 	now := time.Now()
 	q.mu.RLock()
+	if !q.master.Enabled {
+		q.mu.RUnlock()
+		return
+	}
+	epoch, active, since := q.epoch, q.enabledContext, q.master.Since
 	policies := make([]QualityPolicy, 0, len(q.policies))
 	for _, p := range q.policies {
 		if p.Mode != "off" {
@@ -179,18 +185,27 @@ func (q *qualityScheduling) evaluate(parent context.Context) {
 		}
 	}
 	q.mu.RUnlock()
+	if active != nil {
+		if active.Err() != nil {
+			return
+		}
+		stop := context.AfterFunc(active, cancel)
+		defer stop()
+	}
 	if len(policies) == 0 {
 		return
 	}
 	keys := make([]QualityUsageKey, 0)
-	ids := make([]int64, 0)
 	seen := make(map[int64]bool)
+	upstream := make(map[int64]bool)
 	for _, p := range policies {
 		for _, id := range p.Accounts {
+			if p.UseUpstream == nil || *p.UseUpstream {
+				upstream[id] = true
+			}
 			keys = append(keys, QualityUsageKey{p.GroupID, id})
 			if !seen[id] {
 				seen[id] = true
-				ids = append(ids, id)
 				keys = append(keys, QualityUsageKey{0, id})
 			}
 		}
@@ -198,20 +213,31 @@ func (q *qualityScheduling) evaluate(parent context.Context) {
 	var usage map[QualityUsageKey][]QualityUsageSample
 	var err error
 	if q.usage != nil {
-		usage, err = q.usage.ReadQualityUsage(ctx, keys, now.Add(-30*time.Minute))
+		oldest := now.Add(-30 * time.Minute)
+		if since.After(oldest) {
+			oldest = since
+		}
+		usage, err = q.usage.ReadQualityUsage(ctx, keys, oldest)
 	}
 	if q.usage == nil || err != nil {
 		q.mu.Lock()
-		q.lastRun = now
-		q.usageUnavailable = true
+		if q.master.Enabled && q.epoch == epoch {
+			q.lastRun = now
+			q.usageUnavailable = true
+		}
 		q.mu.Unlock()
 		return
 	}
 	var signals map[int64]qualitySourceSignal
-	if q.sourceFile != "" && q.accounts != nil {
+	if q.source != nil && q.accounts != nil && len(upstream) > 0 && ctx.Err() == nil {
+		ids := make([]int64, 0, len(upstream))
+		for id := range upstream {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
 		sourceCtx, stop := context.WithTimeout(ctx, 25*time.Second)
 		if accounts, e := q.accounts.GetByIDs(sourceCtx, ids); e == nil {
-			signals = q.source.signals(sourceCtx, q.sourceFile, accounts, now)
+			signals = q.source.signals(sourceCtx, accounts, now)
 		}
 		stop()
 	}
@@ -219,6 +245,10 @@ func (q *qualityScheduling) evaluate(parent context.Context) {
 	q.editMu.Lock()
 	defer q.editMu.Unlock()
 	q.mu.Lock()
+	if !q.master.Enabled || q.epoch != epoch || parent.Err() != nil {
+		q.mu.Unlock()
+		return
+	}
 	q.lastRun = now
 	q.usageUnavailable = false
 	for _, p := range policies {
@@ -229,7 +259,12 @@ func (q *qualityScheduling) evaluate(parent context.Context) {
 			key := QualityUsageKey{p.GroupID, id}
 			s := q.states[key]
 			s.GroupID, s.AccountID, s.Revision = p.GroupID, id, p.Revision
-			s, kind := advanceQualityState(now, p, s, usage[key], usage[QualityUsageKey{0, id}], signals[id], q.sourceFile != "")
+			configured := q.source != nil && (p.UseUpstream == nil || *p.UseUpstream)
+			var signal qualitySourceSignal
+			if configured {
+				signal = signals[id]
+			}
+			s, kind := advanceQualityState(now, p, s, usage[key], usage[QualityUsageKey{0, id}], signal, configured)
 			q.states[key] = s
 			if kind != "" {
 				q.addEventLocked(QualityEvent{GroupID: p.GroupID, AccountID: id, At: now, Kind: kind, Reason: s.Reason})
@@ -238,7 +273,11 @@ func (q *qualityScheduling) evaluate(parent context.Context) {
 	}
 	snapshot := qualitySnapshot(q.states)
 	q.mu.Unlock()
-	q.persistQualitySnapshot(ctx, snapshot)
+	// A slow upstream lookup may consume the evaluation deadline but must not
+	// discard already-read local usage or prevent its pause from being saved.
+	storeCtx, done := context.WithTimeout(parent, 5*time.Second)
+	defer done()
+	q.persistQualitySnapshot(storeCtx, snapshot)
 }
 
 func qualitySnapshot(all map[QualityUsageKey]QualityState) string {

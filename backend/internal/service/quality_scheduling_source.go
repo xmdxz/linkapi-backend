@@ -3,11 +3,12 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,128 +18,63 @@ import (
 	"time"
 )
 
-var errQualitySource = errors.New("quality status source unavailable")
+// The quality scheduler knows only this private, provider-independent protocol.
+const qualityGatewayEndpoint = "http://pelican-health/internal/v1/channel-health/batch"
+const qualityGatewayBatch = 100
 
-type qualitySourceClient struct{ http *http.Client }
-
-func newQualitySourceClient() qualitySourceClient {
-	return qualitySourceClient{&http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+type qualitySourceClient struct {
+	http      *http.Client
+	tokenFile string
 }
 
-type qualitySourceConfig struct {
-	Source  string `json:"source"`
-	Dynamic struct {
-		ConsoleOrigin  string   `json:"consoleOrigin"`
-		AccountOrigins []string `json:"accountOrigins"`
-		SecretsFile    string   `json:"secretsFile"`
-	} `json:"dynamic"`
-}
-
-func qualityReadJSON(path string, value any) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return errQualitySource
-	}
-	defer f.Close()
-	return qualityDecode(f, 32768, value)
-}
-func qualityDecode(r io.Reader, limit int64, value any) error {
-	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil || int64(len(raw)) > limit || json.Unmarshal(raw, value) != nil {
-		return errQualitySource
-	}
-	return nil
-}
-func qualityHTTPS(raw string) *url.URL {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+func newQualitySourceClient(socket, tokenFile string) *qualitySourceClient {
+	if !filepath.IsAbs(socket) || !filepath.IsAbs(tokenFile) {
 		return nil
 	}
-	return u
-}
-func qualityOrigin(u *url.URL) string {
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return host + "\x00" + port
-}
-func (c qualitySourceClient) request(ctx context.Context, u, token string, body any, value any) error {
-	method := http.MethodGet
-	var data io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return errQualitySource
-		}
-		data = bytes.NewReader(b)
-		method = http.MethodPost
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, data)
-	if err != nil {
-		return errQualitySource
-	}
-	req.Header.Set("Accept", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	} else {
-		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return errQualitySource
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return errQualitySource
-	}
-	return qualityDecode(resp.Body, 2<<20, value)
-}
-func (c qualitySourceClient) console(ctx context.Context, u, token string, body, value any) error {
-	var env struct {
-		Success bool
-		Data    json.RawMessage
-	}
-	if c.request(ctx, u, token, body, &env) != nil || !env.Success || json.Unmarshal(env.Data, value) != nil {
-		return errQualitySource
-	}
-	return nil
-}
-func qualityCanonical(s string) string { return strings.TrimPrefix(strings.TrimSpace(s), "sk-") }
-func qualityMask(k string) string {
-	if len(k) <= 4 {
-		return strings.Repeat("*", len(k))
-	}
-	if len(k) <= 8 {
-		return k[:2] + "****" + k[len(k)-2:]
-	}
-	return k[:4] + "**********" + k[len(k)-4:]
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	return &qualitySourceClient{tokenFile: tokenFile, http: &http.Client{
+		Timeout:       12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", socket)
+			},
+			DisableCompression: true, MaxIdleConnsPerHost: 1, IdleConnTimeout: 30 * time.Second,
+			MaxResponseHeaderBytes: 16 << 10,
+		},
+	}}
 }
 
-type qualityToken struct {
-	ID         int64
-	Key, Group string
-	Status     int
+type qualityGatewayAccount struct {
+	Ref         string `json:"account_ref"`
+	Origin      string `json:"origin"`
+	Fingerprint string `json:"key_fingerprint"`
+	SuffixHint  string `json:"suffix_hint,omitempty"`
+}
+type qualityGatewayQuery struct {
+	Version  int                     `json:"version"`
+	Accounts []qualityGatewayAccount `json:"accounts"`
 }
 type qualitySourceMetrics struct {
-	Name    string   `json:"name"`
-	TTFT    *float64 `json:"avg_ttft_ms"`
-	Success *float64 `json:"success_rate"`
-	Cache   *float64 `json:"cache_rate"`
+	Samples *int64   `json:"sample_count"`
+	TTFT    *float64 `json:"first_token_ms"`
+	Success *float64 `json:"success_percent"`
+	Cache   *float64 `json:"cache_hit_percent"`
 }
-type qualitySourceWindow struct {
-	End     int64                  `json:"window_end"`
-	Seconds int                    `json:"window_seconds"`
-	Groups  []qualitySourceMetrics `json:"groups"`
+type qualityGatewayWindow struct {
+	qualitySourceMetrics
+	End int64 `json:"as_of"`
 }
-type qualitySourceData struct {
-	qualitySourceWindow
-	Version int                 `json:"schema_version"`
-	Hour    qualitySourceWindow `json:"hour"`
+type qualityGatewayRow struct {
+	Ref     string                `json:"account_ref"`
+	Status  string                `json:"status"`
+	Channel string                `json:"channel_ref"`
+	Recent  *qualityGatewayWindow `json:"recent"`
+	Hour    *qualityGatewayWindow `json:"hour"`
+}
+type qualityGatewayReply struct {
+	Version  int                 `json:"version"`
+	Accounts []qualityGatewayRow `json:"accounts"`
 }
 type qualitySourceSignal struct {
 	status       string
@@ -147,168 +83,151 @@ type qualitySourceSignal struct {
 	identity     [32]byte
 }
 
-func (w qualitySourceWindow) group(name string) (qualitySourceMetrics, bool) {
-	var v qualitySourceMetrics
-	found := false
-	for _, m := range w.Groups {
-		if m.Name == name {
-			if found {
-				return v, false
-			}
-			v = m
-			found = true
-		}
-	}
-	return v, found
+func qualityGatewayDigest(secret, kind, value string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = io.WriteString(mac, "channel-health-v1\x00"+kind+"\x00"+value)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// A masked value only narrows the reveal request. No mask, label, model, or rate ever maps a local account.
-func (c qualitySourceClient) match(ctx context.Context, console, token string, local map[int64]string) (map[int64]qualityToken, error) {
-	aliases := make(map[string]bool, len(local)*2)
-	for _, k := range local {
-		aliases[k] = true
-		aliases[qualityMask(k)] = true
+func qualityGatewayOrigin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return ""
 	}
-	var found []qualityToken
-	seen := make(map[int64]bool)
-	total := -1
-	for p := 1; p <= 100; p++ {
-		var page struct {
-			Items []qualityToken
-			Total *int
-		}
-		if c.console(ctx, fmt.Sprintf("%s/api/token/?p=%d&page_size=100", console, p), token, nil, &page) != nil || page.Total == nil || *page.Total < 0 || *page.Total > 10000 || page.Items == nil || len(page.Items) > 100 || (total >= 0 && total != *page.Total) {
-			return nil, errQualitySource
-		}
-		total = *page.Total
-		for _, t := range page.Items {
-			if t.ID <= 0 || seen[t.ID] {
-				return nil, errQualitySource
-			}
-			seen[t.ID] = true
-			if aliases[qualityCanonical(t.Key)] {
-				found = append(found, t)
-			}
-		}
-		if len(seen) == total {
-			break
-		}
-		if len(seen) > total || len(page.Items) == 0 {
-			return nil, errQualitySource
-		}
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port != "" && port != "443" {
+		return "https://" + net.JoinHostPort(host, port)
 	}
-	if len(seen) != total {
-		return nil, errQualitySource
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
 	}
-	byKey := make(map[string][]qualityToken)
-	for start := 0; start < len(found); start += 100 {
-		batch := found[start:min(start+100, len(found))]
-		ids := make([]int64, 0, len(batch))
-		for _, t := range batch {
-			ids = append(ids, t.ID)
-		}
-		var result struct{ Keys map[string]string }
-		if c.console(ctx, console+"/api/token/batch/keys", token, map[string][]int64{"ids": ids}, &result) != nil || result.Keys == nil {
-			return nil, errQualitySource
-		}
-		for _, t := range batch {
-			k := qualityCanonical(result.Keys[strconv.FormatInt(t.ID, 10)])
-			if k == "" {
-				return nil, errQualitySource
-			}
-			if aliases[k] {
-				t.Key = ""
-				byKey[k] = append(byKey[k], t)
-			}
-		}
-	}
-	matches := make(map[int64]qualityToken)
-	for id, k := range local {
-		a := byKey[k]
-		if len(a) == 1 && a[0].Status == 1 && a[0].Group != "" && !strings.EqualFold(a[0].Group, "auto") && !strings.EqualFold(a[0].Group, "default") {
-			matches[id] = a[0]
-		}
-	}
-	return matches, nil
+	return "https://" + host
 }
-func (c qualitySourceClient) signals(ctx context.Context, file string, accounts []*Account, now time.Time) map[int64]qualitySourceSignal {
+
+func qualityGatewayToken(file string) string {
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0007 != 0 {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 257))
+	if err != nil || len(data) > 256 {
+		return ""
+	}
+	token := strings.TrimSpace(string(data))
+	if len(token) < 32 || strings.IndexFunc(token, func(r rune) bool { return r < '!' || r > '~' }) >= 0 {
+		return ""
+	}
+	return token
+}
+
+func (c *qualitySourceClient) signals(ctx context.Context, accounts []*Account, now time.Time) map[int64]qualitySourceSignal {
 	out := make(map[int64]qualitySourceSignal)
-	if file == "" {
+	secret := qualityGatewayToken(c.tokenFile)
+	if secret == "" {
 		return out
 	}
-	var cfg qualitySourceConfig
-	if qualityReadJSON(file, &cfg) != nil {
-		return out
-	}
-	origin := qualityHTTPS(cfg.Dynamic.ConsoleOrigin)
-	src := qualityHTTPS(cfg.Source)
-	if origin == nil || src == nil || (origin.Path != "" && origin.Path != "/") || !strings.HasSuffix(src.Path, "/iq/") {
-		return out
-	}
-	allow := make(map[string]bool)
-	for _, str := range cfg.Dynamic.AccountOrigins {
-		if u := qualityHTTPS(str); u != nil && (u.Path == "" || u.Path == "/") {
-			allow[qualityOrigin(u)] = true
-		}
-	}
-	local := make(map[int64]string)
+	inputs := make([]qualityGatewayAccount, 0, len(accounts))
 	for _, a := range accounts {
-		if a == nil || a.Type != AccountTypeAPIKey {
+		if a == nil || a.ID < 1 || a.Type != AccountTypeAPIKey {
 			continue
 		}
-		u := qualityHTTPS(a.GetCredential("base_url"))
-		key := qualityCanonical(a.GetCredential("api_key"))
-		if u != nil && allow[qualityOrigin(u)] && key != "" {
-			local[a.ID] = key
-			out[a.ID] = qualitySourceSignal{status: "unavailable"}
+		origin, key := qualityGatewayOrigin(a.GetCredential("base_url")), strings.TrimSpace(a.GetCredential("api_key"))
+		if origin == "" || key == "" || len(key) > 4096 {
+			continue
 		}
-	}
-	if len(local) == 0 || cfg.Dynamic.SecretsFile == "" {
-		return out
-	}
-	filePath := cfg.Dynamic.SecretsFile
-	if !filepath.IsAbs(filePath) {
-		filePath = filepath.Join(filepath.Dir(file), filePath)
-	}
-	var secrets struct {
-		ConsoleToken string `json:"consoleToken"`
-	}
-	if qualityReadJSON(filePath, &secrets) != nil || strings.TrimSpace(secrets.ConsoleToken) == "" {
-		return out
-	}
-	matches, err := c.match(ctx, strings.TrimSuffix(origin.String(), "/"), strings.TrimSpace(secrets.ConsoleToken), local)
-	if err != nil {
-		return out
-	}
-	for id := range local {
-		if _, ok := matches[id]; !ok {
-			out[id] = qualitySourceSignal{status: "unmatched"}
+		input := qualityGatewayAccount{Ref: strconv.FormatInt(a.ID, 10), Origin: origin, Fingerprint: qualityGatewayDigest(secret, "key", key)}
+		if len(key) >= 4 {
+			suffix := key[len(key)-4:]
+			if strings.IndexFunc(suffix, func(r rune) bool { return r < '!' || r > '~' }) < 0 {
+				input.SuffixHint = qualityGatewayDigest(secret, "suffix", suffix)
+			}
 		}
+		inputs = append(inputs, input)
 	}
-	if len(matches) == 0 {
-		return out
-	}
-	var data qualitySourceData
-	if c.request(ctx, src.ResolveReference(&url.URL{Path: "../data.json"}).String(), "", nil, &data) != nil || data.Version != 3 {
-		return out
-	}
-	at := time.Unix(data.End, 0)
-	hat := time.Unix(data.Hour.End, 0)
-	if data.Seconds != 300 || data.Hour.Seconds != 3600 || now.Sub(at) > 3*time.Minute || at.After(now.Add(time.Minute)) || at.Sub(hat) > 4*time.Minute || hat.Sub(at) > time.Minute {
-		return out
-	}
-	for id, t := range matches {
-		r, ok := data.group(t.Group)
-		h, hok := data.Hour.group(t.Group)
-		if ok && hok {
-			out[id] = qualitySourceSignal{status: "matched", at: at, recent: r, hour: h, identity: sha256.Sum256([]byte(local[id] + "\x00" + t.Group))}
-		} else {
-			out[id] = qualitySourceSignal{status: "no_window"}
+	for start := 0; start < len(inputs) && ctx.Err() == nil; start += qualityGatewayBatch {
+		batch := inputs[start:min(len(inputs), start+qualityGatewayBatch)]
+		rows := c.lookup(ctx, secret, batch)
+		for _, input := range batch {
+			id, _ := strconv.ParseInt(input.Ref, 10, 64)
+			row := rows[input.Ref]
+			signal := row.signal(now)
+			if signal.status == "matched" {
+				// Reset continuity on a changed origin, full key, or opaque channel identity.
+				signal.identity = sha256.Sum256([]byte(input.Origin + "\x00" + input.Fingerprint + "\x00" + row.Channel))
+			}
+			out[id] = signal
 		}
 	}
 	return out
 }
+
+func (c *qualitySourceClient) lookup(ctx context.Context, secret string, inputs []qualityGatewayAccount) map[string]qualityGatewayRow {
+	body, err := json.Marshal(qualityGatewayQuery{Version: 1, Accounts: inputs})
+	if err != nil {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, qualityGatewayEndpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return nil
+	}
+	const limit = 128 << 10
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	var output qualityGatewayReply
+	if err != nil || len(data) > limit || json.Unmarshal(data, &output) != nil || output.Version != 1 || len(output.Accounts) != len(inputs) {
+		return nil
+	}
+	expected := make(map[string]bool, len(inputs))
+	for _, input := range inputs {
+		expected[input.Ref] = true
+	}
+	rows := make(map[string]qualityGatewayRow, len(inputs))
+	for _, row := range output.Accounts {
+		if !expected[row.Ref] {
+			return nil
+		}
+		delete(expected, row.Ref)
+		rows[row.Ref] = row
+	}
+	return rows
+}
+
+func (r qualityGatewayRow) signal(now time.Time) qualitySourceSignal {
+	switch r.Status {
+	case "unmatched", "ambiguous", "unavailable", "no_window", "unsupported":
+		return qualitySourceSignal{status: r.Status}
+	case "matched":
+		if len(r.Channel) != 64 || r.Recent == nil || r.Hour == nil {
+			break
+		}
+		if _, err := hex.DecodeString(r.Channel); err != nil {
+			break
+		}
+		at, hour := time.Unix(r.Recent.End, 0), time.Unix(r.Hour.End, 0)
+		if now.Sub(at) > 3*time.Minute || at.After(now.Add(time.Minute)) || at.Sub(hour) > 4*time.Minute || hour.Sub(at) > time.Minute {
+			break
+		}
+		return qualitySourceSignal{status: "matched", at: at, recent: r.Recent.qualitySourceMetrics, hour: r.Hour.qualitySourceMetrics}
+	}
+	return qualitySourceSignal{status: "unavailable"}
+}
+
 func (s qualitySourceSignal) good(r QualityRules, needCache bool) bool {
-	return s.status == "matched" && s.recent.TTFT != nil && *s.recent.TTFT > 0 && *s.recent.TTFT <= float64(r.RecoveryMS) && qualityAtLeast(s.recent.Success, 98) && qualityAtLeast(s.hour.Success, 95) && (!needCache || qualityAtLeast(s.recent.Cache, float64(r.CacheRecovery)))
+	return s.status == "matched" && (s.recent.Samples == nil || *s.recent.Samples > 0) && (s.hour.Samples == nil || *s.hour.Samples > 0) && s.recent.TTFT != nil && *s.recent.TTFT > 0 && *s.recent.TTFT <= float64(r.RecoveryMS) && qualityAtLeast(s.recent.Success, 98) && qualityAtLeast(s.hour.Success, 95) && (!needCache || qualityAtLeast(s.recent.Cache, float64(r.CacheRecovery)))
 }
 func qualityAtLeast(v *float64, min float64) bool { return v != nil && *v >= min && *v <= 100 }
