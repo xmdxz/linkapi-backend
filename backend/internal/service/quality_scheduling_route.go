@@ -193,7 +193,7 @@ func (s *OpenAIGatewayService) selectQualityAccount(ctx context.Context, q *qual
 		}
 		return selection, decision, err
 	}
-	if allowTrial && previous == "" && len(trial) > 0 && (session == "" || s.qualitySessionUnbound(ctx, p.GroupID, session)) {
+	if allowTrial && previous == "" && len(trial) > 0 && s.qualitySessionMayTrial(ctx, p, blocked, session) {
 		if id := q.takeTrial(p, trial, excludedIDs); id != 0 {
 			selection, decision, err := targetPick(id, excludedIDs)
 			if err == nil && selection != nil && selection.Acquired {
@@ -242,9 +242,29 @@ func qualityRelease(selection *AccountSelectionResult) {
 		selection.ReleaseFunc = nil
 	}
 }
-func (s *OpenAIGatewayService) qualitySessionUnbound(ctx context.Context, group int64, session string) bool {
-	id, err := s.getStickySessionAccountID(ctx, &group, session)
-	return id == 0 && (err == nil || errors.Is(err, ErrStickySessionNotFound))
+
+// A fallback or a quality-blocked affinity is temporary. It can supply a
+// rate-limited HTTP sample without displacing an ordinary healthy affinity.
+// A real continuation or a pinned WebSocket never enters this trial path.
+func (s *OpenAIGatewayService) qualitySessionMayTrial(ctx context.Context, p QualityPolicy, blocked map[int64]struct{}, session string) bool {
+	if session == "" {
+		return true
+	}
+	id, err := s.getStickySessionAccountID(ctx, &p.GroupID, session)
+	if errors.Is(err, ErrStickySessionNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	_, blockedAffinity := blocked[id]
+	return id == 0 || blockedAffinity || qualityContains(p.Fallbacks, id)
+}
+
+// QualityTrial reports whether this slot is a one-request recovery sample.
+// Such a selection must not replace the ordinary HTTP session's affinity.
+func (s *AccountSelectionResult) QualityTrial() bool {
+	return s != nil && s.qualityAdmission != nil && s.qualityAdmission.trial
 }
 
 type qualityAdmission struct {

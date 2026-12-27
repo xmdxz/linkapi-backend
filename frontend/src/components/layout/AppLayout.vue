@@ -32,6 +32,7 @@
 import '@/styles/onboarding.css'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
@@ -39,6 +40,7 @@ import { useOnboardingStore } from '@/stores/onboarding'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 
+const route = useRoute()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const { t } = useI18n()
@@ -47,7 +49,8 @@ const isAdmin = computed(() => authStore.user?.role === 'admin')
 
 const { replayTour } = useOnboardingTour({
   storageKey: isAdmin.value ? 'admin_guide' : 'user_guide',
-  autoStart: true
+  autoStart: true,
+  canAutoStart: () => route.name !== 'AdminQualityScheduling'
 })
 
 const onboardingStore = useOnboardingStore()

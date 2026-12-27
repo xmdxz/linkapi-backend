@@ -152,6 +152,24 @@ func TestQualitySourceOnlyExactUniqueKeyAndFreshWindows(t *testing.T) {
 	require.Equal(t, "unavailable", got[11].status)
 }
 
+func TestQualityObserveDoesNotRequireFallback(t *testing.T) {
+	ctx := context.Background()
+	const group = int64(100)
+	repo := stubOpenAIAccountRepo{accounts: []Account{compositePoolTestAccount(1, PlatformOpenAI, group, 0, nil)}}
+	svc := &OpenAIGatewayService{qualityScheduling: newQualityScheduling(&SettingService{settingRepo: &adminComplianceRepoStub{}}, repo, nil)}
+	svc.qualityScheduling.ready = true
+	p := QualityPolicy{Mode: "observe", Continuation: "strict", Accounts: []int64{1}, Rules: defaultQualityRules()}
+	saved, err := svc.SaveQualityPolicy(ctx, group, p)
+	require.NoError(t, err)
+	require.Empty(t, saved.Fallbacks)
+	saved.Mode = "enforce"
+	_, err = svc.SaveQualityPolicy(ctx, group, saved)
+	require.ErrorIs(t, err, errQualityConfig)
+	saved.Mode, saved.Accounts = "observe", nil
+	_, err = svc.SaveQualityPolicy(ctx, group, saved)
+	require.ErrorIs(t, err, errQualityConfig)
+}
+
 func TestQualitySchedulerOverridesStickyAndKeepsOrderedFallbacks(t *testing.T) {
 	resetOpenAIAdvancedSchedulerSettingCacheForTest()
 	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
@@ -199,8 +217,25 @@ func TestQualitySchedulerOverridesStickyAndKeepsOrderedFallbacks(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, 1, trial.Account.ID, "Redis cache miss is eligible for a canary")
 			require.True(t, svc.QualityAllowsSelection(trial))
+			require.True(t, trial.QualityTrial())
 			qualityRelease(trial)
+
+			delete(q.trialAt, group)
+			require.NoError(t, svc.setStickySessionAccountID(ctx, &group, "sticky-test", 2, time.Hour))
 			require.EqualValues(t, 2, pick(&group, nil), "trial does not move an ordinary sticky request")
+			require.Empty(t, q.trialAt, "ordinary sticky traffic does not consume a trial slot")
+			for _, owner := range []int64{3, 1} {
+				delete(q.trialAt, group)
+				require.NoError(t, svc.setStickySessionAccountID(ctx, &group, "sticky-test", owner, time.Hour))
+				trial, _, err := svc.SelectAccountWithScheduler(ctx, &group, "", "sticky-test", "gpt-4o", nil, OpenAIUpstreamTransportAny, false)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, trial.Account.ID, "fallback or blocked affinity can supply a canary")
+				require.True(t, trial.QualityTrial())
+				id, err := svc.getStickySessionAccountID(ctx, &group, "sticky-test")
+				require.NoError(t, err)
+				require.Equal(t, owner, id, "trial selection does not rewrite affinity")
+				qualityRelease(trial)
+			}
 			q.states[QualityUsageKey{group, 1}] = QualityState{Phase: "paused"}
 			if advanced {
 				r := "resp_quality_test"

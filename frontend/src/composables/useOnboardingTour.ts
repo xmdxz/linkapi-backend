@@ -9,6 +9,7 @@ import { getAdminSteps, getUserSteps } from '@/components/Guide/steps'
 export interface OnboardingOptions {
   storageKey?: string
   autoStart?: boolean
+  canAutoStart?: () => boolean
 }
 
 export function useOnboardingTour(options: OnboardingOptions) {
@@ -542,9 +543,10 @@ export function useOnboardingTour(options: OnboardingOptions) {
       return
     }
 
-    if (!options.autoStart || hasSeen()) return
+    const shouldAutoStart = () => options.autoStart && !hasSeen() && (options.canAutoStart?.() ?? true)
+    if (!shouldAutoStart()) return
     autoStartTimer = setTimeout(() => {
-      void startTour()
+      if (shouldAutoStart()) void startTour()
     }, TIMING.AUTO_START_DELAY_MS)
   })
 

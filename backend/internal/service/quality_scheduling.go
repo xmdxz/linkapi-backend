@@ -248,7 +248,11 @@ func (s *OpenAIGatewayService) QualitySchedulingView() QualityView {
 
 func (s *OpenAIGatewayService) SaveQualityPolicy(ctx context.Context, groupID int64, p QualityPolicy) (QualityPolicy, error) {
 	q := s.qualityScheduling
-	if q == nil || q.accounts == nil || groupID <= 0 || !p.Rules.valid() || len(p.Accounts) > 100 || len(p.Fallbacks) > 20 || (p.Mode != "off" && p.Mode != "observe" && p.Mode != "enforce") || (p.Continuation != "preserve" && p.Continuation != "strict") || (p.Mode != "off" && (len(p.Accounts) == 0 || len(p.Fallbacks) == 0)) {
+	if q == nil || q.accounts == nil || groupID <= 0 || !p.Rules.valid() || len(p.Accounts) > 100 || len(p.Fallbacks) > 20 || (p.Mode != "off" && p.Mode != "observe" && p.Mode != "enforce") || (p.Continuation != "preserve" && p.Continuation != "strict") {
+		return p, errQualityConfig
+	}
+	// Observation does not reroute traffic, so it only requires monitored accounts.
+	if (p.Mode != "off" && len(p.Accounts) == 0) || (p.Mode == "enforce" && len(p.Fallbacks) == 0) {
 		return p, errQualityConfig
 	}
 	ids := append(append([]int64{}, p.Accounts...), p.Fallbacks...)
