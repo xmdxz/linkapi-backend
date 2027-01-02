@@ -114,8 +114,16 @@ func ProvideSeedanceService(gateway *OpenAIGatewayService, keys *APIKeyService, 
 	return svc
 }
 
-func ProvideBatchImageModelPricingResolver(resolver *ModelPricingResolver) *BatchImageModelPricingResolver {
-	return &BatchImageModelPricingResolver{Resolver: resolver}
+func ProvideBatchImageModelPricingResolver(
+	resolver *ModelPricingResolver,
+	apiKeyRepo APIKeyRepository,
+	groupRepo GroupRepository,
+) *BatchImageModelPricingResolver {
+	return &BatchImageModelPricingResolver{
+		Resolver:   resolver,
+		APIKeyRepo: apiKeyRepo,
+		GroupRepo:  groupRepo,
+	}
 }
 
 func ProvideBatchImageCleanupService(repo BatchImageRepository, accountRepo AccountRepository, cfg *config.Config) *BatchImageCleanupService {

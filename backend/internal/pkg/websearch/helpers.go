@@ -1,6 +1,9 @@
 package websearch
 
-import "time"
+import (
+	"time"
+	"unicode/utf8"
+)
 
 const (
 	maxResponseSize   = 1 << 20 // 1 MB
@@ -12,7 +15,12 @@ func truncateBody(body []byte) string {
 	if len(body) <= errorBodyTruncLen {
 		return string(body)
 	}
-	return string(body[:errorBodyTruncLen]) + "...(truncated)"
+	truncated := body[:errorBodyTruncLen]
+	// Don't split a multi-byte UTF-8 character at the cut point.
+	for len(truncated) > 0 && !utf8.Valid(truncated) {
+		truncated = truncated[:len(truncated)-1]
+	}
+	return string(truncated) + "...(truncated)"
 }
 
 func searchDateRange(days int) (string, string) {
